@@ -33,7 +33,7 @@
 
 import forge from 'npm:node-forge@1.4.0';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { buildManifest, buildPassJson, parseCardRequest } from '../_shared/wallet-pass.ts';
+import { buildManifest, buildPassJson, parseCardRequest, passImageNames } from '../_shared/wallet-pass.ts';
 import { signManifest } from '../_shared/pkpass-sign.ts';
 import { zipStore } from '../_shared/zip-store.ts';
 import { PASS_ART_BASE64 } from '../_shared/wallet-pass-art.ts';
@@ -112,7 +112,8 @@ Deno.serve(async (req: Request) => {
   try {
     const passJson = buildPassJson(parsed.value, { passTypeIdentifier: config.passType, teamIdentifier: config.team });
     const files: Record<string, Uint8Array> = { 'pass.json': new TextEncoder().encode(JSON.stringify(passJson)) };
-    for (const [name, b64] of Object.entries(PASS_ART_BASE64)) files[name] = base64ToBytes(b64);
+    /* Nine images, or six when the allergies need the whole row and the sign plate gives way. */
+    for (const name of passImageNames(parsed.value)) files[name] = base64ToBytes(PASS_ART_BASE64[name]);
     const manifest = new TextEncoder().encode(JSON.stringify(await buildManifest(files)));
     const signature = signManifest(forge, manifest, { certPem: config.cert, keyPem: config.key, wwdrPem: config.wwdr });
     const pkpass = zipStore([

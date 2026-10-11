@@ -1,8 +1,9 @@
 /* Tests for the Wallet pass pieces: _shared/wallet-pass.ts (what the app may
-   send, the pass it becomes), _shared/zip-store.ts and _shared/pkpass-sign.ts.
-   The last test builds a whole .pkpass with a throwaway CA and checks it the
-   way Wallet would: the zip opens, every manifest hash matches, and the
-   signature verifies over manifest.json with the intermediate included. */
+   send, the pass it becomes), _shared/wallet-pass-art.ts (the images),
+   _shared/zip-store.ts and _shared/pkpass-sign.ts. The last test builds a whole
+   .pkpass with a throwaway CA and checks it the way Wallet would: the zip opens,
+   every manifest hash matches, and the signature verifies over manifest.json
+   with the intermediate included. */
 'use strict';
 
 const test = require('node:test');
@@ -17,14 +18,46 @@ const forge = require('node-forge');
 const load = (file) => import('data:text/javascript,' +
   encodeURIComponent(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, file), 'utf8'))));
 
-let W, Z, S;
+let W, Z, S, A;
 test.before(async () => {
-  [W, Z, S] = await Promise.all([load('wallet-pass.ts'), load('zip-store.ts'), load('pkpass-sign.ts')]);
+  [W, Z, S, A] = await Promise.all([load('wallet-pass.ts'), load('zip-store.ts'), load('pkpass-sign.ts'),
+                                    load('wallet-pass-art.ts')]);
 });
 
 const SERIAL = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const ID = { passTypeIdentifier: 'pass.app.veyago.Provisum.emergency', teamIdentifier: 'BGDHS535L3' };
+const NOW = new Date('2026-10-11T23:30:00Z');
+const LANGS = ['en', 'es', 'de', 'fr', 'nl'];
 const card = (extra) => W.parseCardRequest(Object.assign({ serial: SERIAL, name: 'Eleanor Hughes' }, extra || {}));
+const value = (extra) => {
+  const r = card(extra);
+  assert.ok(r.ok, JSON.stringify(r));
+  return r.value;
+};
+
+/* The sample person: every field the app can send. */
+const ELEANOR = {
+  dateOfBirth: '1946-03-14', bloodType: 'O+', allergies: ['Penicillin (hives)', 'Shellfish'],
+  contacts: [{ name: 'Claire Hughes', relation: 'Daughter', phone: '+1 614 555 0133' },
+             { name: 'David Hughes', relation: 'Son', phone: '+1 614 555 0178' }],
+  medications: ['Eliquis 5 mg, twice a day'], conditions: ['Atrial fibrillation'],
+  hospital: 'Riverside Methodist Hospital, Columbus', language: 'English',
+  directive: 'Yes. Blue folder in the hall closet', dnr: 'No', notes: 'Call 614 555 0100 first',
+  updatedOn: '2026-09-21',
+};
+/* The harder German sample: three long allergies, +49 numbers. */
+const GERMAN = Object.assign({}, ELEANOR, {
+  lang: 'de', bloodType: '0+',
+  allergies: ['Penicillin (Nesselsucht)', 'Acetylsalicylsäure (Atemnot)', 'Kontrastmittel mit Jod (Kreislaufkollaps)'],
+  contacts: [{ name: 'Claire Hughes', relation: 'Tochter', phone: '+49 151 2345 0133' },
+             { name: 'David Hughes', relation: 'Sohn', phone: '+49 30 5550 1780' }],
+  hospital: 'Charité – Campus Virchow-Klinikum, Berlin', dnr: 'Nein', directive: 'Ja. Blauer Ordner im Flurschrank',
+});
+const pass = (extra) => W.buildPassJson(value(Object.assign({}, ELEANOR, extra || {})), ID, NOW);
+const FRONT_AREAS = ['headerFields', 'primaryFields', 'secondaryFields', 'auxiliaryFields'];
+const frontFields = (p) => FRONT_AREAS.flatMap((area) => p.generic[area]);
+
+/* ---- What the app may send -------------------------------------------------------------- */
 
 test('a minimal card is accepted, everything else empty', () => {
   const r = card();
@@ -32,6 +65,7 @@ test('a minimal card is accepted, everything else empty', () => {
   assert.equal(r.value.lang, 'en');
   assert.deepEqual(r.value.allergies, []);
   assert.equal(r.value.notes, '');
+  assert.equal(r.value.updatedOn, '');
 });
 
 test('refused: no name, a bad serial, a bad date, a bad phone', () => {
@@ -61,47 +95,311 @@ test('text is cleaned and clipped: control characters, spaces, lengths, list siz
   assert.equal(r.lang, 'en', 'an unknown language falls back to English');
 });
 
-test('the front shows blood type, name, the first allergies and who to call; empty fields are left out', () => {
-  const pass = W.buildPassJson(card({
-    bloodType: 'O+',
-    allergies: ['Penicillin', 'Latex', 'Shellfish', 'Ibuprofen', 'Sulfa'],
-    contacts: [{ name: 'No phone' }, { name: 'Claire', relation: 'Daughter', phone: '+1 555 010 0199' }],
-  }).value, ID);
-  assert.equal(pass.formatVersion, 1);
-  assert.equal(pass.serialNumber, SERIAL);
-  assert.equal(pass.sharingProhibited, true);
-  assert.deepEqual(pass.generic.headerFields, [{ key: 'blood', label: 'BLOOD TYPE', value: 'O+' }]);
-  assert.equal(pass.generic.primaryFields[0].value, 'Eleanor Hughes');
-  assert.equal(pass.generic.secondaryFields[0].value, 'Penicillin, Latex, Shellfish +2 more on the back');
-  assert.equal(pass.generic.auxiliaryFields[0].value, 'Claire (Daughter) · +1 555 010 0199');
-  const keys = pass.generic.backFields.map((f) => f.key);
-  assert.deepEqual(keys, ['allergiesBack', 'contacts', 'about']);
-
-  const bare = W.buildPassJson(card().value, ID);
-  assert.deepEqual(bare.generic.headerFields, []);
-  assert.deepEqual(bare.generic.secondaryFields, []);
-  assert.deepEqual(bare.generic.auxiliaryFields, []);
-});
-
-test('Spanish labels when the app is in Spanish', () => {
-  const pass = W.buildPassJson(card({ lang: 'es', bloodType: 'A-' }).value, ID);
-  assert.equal(pass.logoText, 'Tarjeta de emergencia');
-  assert.equal(pass.generic.headerFields[0].label, 'GRUPO SANGUÍNEO');
-});
-
-test('German, French and Dutch labels, and an unknown language falls back to English', () => {
-  const de = W.buildPassJson(card({ lang: 'de', bloodType: 'A-' }).value, ID);
-  assert.equal(de.logoText, 'Notfallkarte');
-  assert.equal(de.generic.headerFields[0].label, 'BLUTGRUPPE');
-  const fr = W.buildPassJson(card({ lang: 'fr' }).value, ID);
-  assert.equal(fr.logoText, 'Carte d’urgence');
-  const nl = W.buildPassJson(card({ lang: 'nl' }).value, ID);
-  assert.equal(nl.logoText, 'Noodkaart');
-  assert.equal(card({ lang: 'it' }).value.lang, 'en');
-  for (const lang of Object.keys(W.LABELS)) {
-    assert.deepEqual(Object.keys(W.LABELS[lang]).sort(), Object.keys(W.LABELS.en).sort(), lang + ' has every label');
+test('the new updatedOn field: a day, clipped to the day, refused when it is not a date', () => {
+  assert.equal(value({ updatedOn: '2026-09-21' }).updatedOn, '2026-09-21');
+  assert.equal(value({ updatedOn: ' 2026-09-21T23:59:59+02:00 ' }).updatedOn, '2026-09-21', 'a timestamp counts as its day');
+  assert.equal(value({ updatedOn: '' }).updatedOn, '');
+  assert.equal(value({ updatedOn: null }).updatedOn, '');
+  for (const bad of ['yesterday', '2026-02-30', '21.09.2026', '1850-01-01', 20260921]) {
+    const r = card({ updatedOn: bad });
+    assert.equal(r.ok, false, String(bad));
+    assert.equal(r.field, 'updatedOn', String(bad));
   }
 });
+
+/* ---- The front ------------------------------------------------------------------------------ */
+
+test('style, colours and the fields of the front, area by area and in order', () => {
+  const p = pass();
+  assert.equal(p.formatVersion, 1);
+  assert.equal(p.serialNumber, SERIAL);
+  assert.equal(p.organizationName, 'Provisum');
+  assert.equal(p.description, 'Emergency card: Eleanor Hughes');
+  assert.equal(p.logoText, 'Emergency card');
+  assert.equal(p.sharingProhibited, true);
+  assert.equal(p.backgroundColor, 'rgb(180, 35, 24)');
+  assert.equal(p.foregroundColor, 'rgb(255, 255, 255)');
+  assert.equal(p.labelColor, 'rgb(255, 220, 214)');
+  for (const style of ['boardingPass', 'coupon', 'eventTicket', 'storeCard']) assert.equal(p[style], undefined, style);
+  for (const key of ['webServiceURL', 'authenticationToken', 'locations', 'relevantDate']) assert.equal(p[key], undefined, key);
+  assert.deepStrictEqual(p.generic.headerFields, [{ key: 'blood', label: 'BLOOD TYPE', value: 'O+' }]);
+  assert.deepStrictEqual(p.generic.primaryFields, [{ key: 'name', label: 'BORN 1946', value: 'Eleanor Hughes' }]);
+  assert.deepStrictEqual(p.generic.secondaryFields, [{ key: 'allergies', label: 'ALLERGIES', value: 'Penicillin, Shellfish' }]);
+  assert.deepStrictEqual(p.generic.auxiliaryFields, [
+    { key: 'call', label: 'IN AN EMERGENCY, CALL', value: 'Claire Hughes' },
+    { key: 'callPhone', label: 'DAUGHTER', value: '+1 614 555 0133', textAlignment: 'PKTextAlignmentRight' },
+  ]);
+  assert.deepStrictEqual(W.passImageNames(value(ELEANOR)), W.PASS_IMAGES, 'the sign plate is on this pass');
+});
+
+test('no date of birth: the name has no label (never a wasted NAME)', () => {
+  assert.deepStrictEqual(pass({ dateOfBirth: '' }).generic.primaryFields, [{ key: 'name', value: 'Eleanor Hughes' }]);
+});
+
+test('the allergy line: reactions when they fit, then names, then +N; the emblem gives way for more names', () => {
+  const short = W.frontLayout(value({ allergies: ['Latex (rash)', 'Shellfish'] }));
+  assert.equal(short.secondary[0].value, 'Latex (rash), Shellfish');
+  assert.equal(short.thumbnail, true);
+  assert.equal(W.frontLayout(value({ allergies: ['Penicillin (hives)', 'Shellfish'] })).secondary[0].value,
+               'Penicillin, Shellfish', 'with "(hives)" the line is wider than the room beside the plate');
+
+  const de = W.frontLayout(value(GERMAN));
+  assert.deepStrictEqual(de.secondary, [{ key: 'allergies', label: 'ALLERGIEN', value: 'Penicillin, Acetylsalicylsäure +1' }]);
+  assert.equal(de.thumbnail, false);
+  assert.deepStrictEqual(W.passImageNames(value(GERMAN)), ['icon.png', 'icon@2x.png', 'icon@3x.png', 'logo.png', 'logo@2x.png', 'logo@3x.png']);
+  assert.deepStrictEqual(de.auxiliary, [
+    { key: 'call', label: 'IM NOTFALL ANRUFEN', value: 'Claire Hughes' },
+    { key: 'callPhone', label: 'TOCHTER', value: '+49 151 2345 0133', textAlignment: 'PKTextAlignmentRight' },
+  ]);
+});
+
+test('long allergy lists: every value fits its room, names the most it can, and counts the rest', () => {
+  const lists = [
+    ['Penicillin', 'Latex', 'Sulfa', 'Codeine', 'Iodine', 'Peanuts', 'Eggs', 'Bees'],
+    Array.from({ length: 20 }, (_, i) => 'Allergen number ' + (i + 1) + ' (reaction)'),
+    Array.from({ length: 20 }, (_, i) => String.fromCharCode(65 + i).repeat(100)),
+    ['W'.repeat(100)],
+  ];
+  for (const lang of LANGS) {
+    for (const allergies of lists) {
+      const f = W.frontLayout(value({ lang, allergies }));
+      const v = f.secondary[0].value;
+      const room = f.thumbnail ? W.FRONT.besideThumbnail : W.FRONT.fullWidth;
+      assert.ok(W.textWidth(v) <= room, lang + ': ' + v + ' is ' + W.textWidth(v) + ' pt, room ' + room);
+      const listed = W.frontList(allergies, room, W.LABELS[lang].more);
+      assert.equal(listed.value, v);
+      if (listed.named < allergies.length) {
+        const rest = allergies.length - listed.named;
+        assert.ok(v.endsWith(' ' + W.LABELS[lang].more.replace('{n}', String(rest))) || v.endsWith(' +' + rest), lang + ': ' + v);
+      }
+    }
+  }
+  const eight = W.frontLayout(value({ allergies: lists[0] }));
+  assert.equal(W.frontList(lists[0], W.FRONT.besideThumbnail, '+{n} more').value, 'Penicillin, Latex, Sulfa +5');
+  assert.equal(eight.secondary[0].value, 'Penicillin, Latex, Sulfa, Codeine +4', 'the short count when the long one would name fewer');
+  assert.equal(eight.thumbnail, false, 'without the plate the row names more allergens');
+  const huge = W.frontList(lists[2], W.FRONT.besideThumbnail, '+{n} more');
+  assert.equal(huge.named, 1);
+  assert.match(huge.value, /^A+… \+19 more$/, 'one allergen cut with "…", the rest counted');
+  assert.deepStrictEqual(W.frontList([], 205, '+{n} more'), { value: '', named: 0 });
+});
+
+test('no allergies: conditions take the row; no contact: the hospital takes the call row; empty: nothing', () => {
+  const f = W.frontLayout(value({ conditions: ['Atrial fibrillation', 'Type 2 diabetes'],
+                                  hospital: 'Riverside Methodist Hospital, Columbus' }));
+  assert.deepStrictEqual(f.secondary, [{ key: 'conditions', label: 'CONDITIONS', value: 'Atrial fibrillation +1 more' }]);
+  assert.deepStrictEqual(f.auxiliary, [{ key: 'hospitalFront', label: 'PREFERRED HOSPITAL', value: 'Riverside Methodist Hospital' }]);
+  assert.equal(f.thumbnail, true, 'conditions keep the sign plate');
+  const noPhone = W.frontLayout(value({ contacts: [{ name: 'No number', relation: 'Neighbour' }], hospital: 'St Mary' }));
+  assert.deepStrictEqual(noPhone.auxiliary, [{ key: 'hospitalFront', label: 'PREFERRED HOSPITAL', value: 'St Mary' }],
+                         'a contact without a number cannot be called from the front');
+});
+
+test('empty fields are left out, never shown as blanks or "None"', () => {
+  const p = W.buildPassJson(value(), ID, NOW);
+  assert.deepStrictEqual(p.generic.headerFields, []);
+  assert.deepStrictEqual(p.generic.primaryFields, [{ key: 'name', value: 'Eleanor Hughes' }]);
+  assert.deepStrictEqual(p.generic.secondaryFields, []);
+  assert.deepStrictEqual(p.generic.auxiliaryFields, []);
+  assert.deepStrictEqual(p.generic.backFields.map((f) => f.key), ['asOf', 'about']);
+  for (const lang of LANGS) {
+    for (const extra of [{}, ELEANOR, { allergies: ['Latex'] }, { contacts: [{ name: '', phone: '112' }] }]) {
+      const all = Object.values(W.buildPassJson(value(Object.assign({}, extra, { lang })), ID, NOW).generic).flat();
+      for (const f of all) {
+        assert.equal(typeof f.value, 'string', lang + ' ' + f.key);
+        assert.ok(f.value.trim().length > 0, lang + ' ' + f.key + ' is empty');
+        assert.doesNotMatch(f.value, /^(none|null|undefined|n\/a)$/i, lang + ' ' + f.key);
+      }
+    }
+  }
+});
+
+test('the call row: the label shortens beside a long number; a long relation labels it PHONE; no name, the number alone', () => {
+  const f = W.frontLayout(value({ contacts: [{ name: 'Claire Hughes', relation: 'Granddaughter-in-law', phone: '+49 151 2345 0133' }] }));
+  assert.equal(f.auxiliary[0].label, 'CALL');
+  assert.equal(f.auxiliary[1].label, 'PHONE');
+  const nameless = W.frontLayout(value({ contacts: [{ name: '', relation: 'Son', phone: '+1 614 555 0178' }] }));
+  assert.deepStrictEqual(nameless.auxiliary, [{ key: 'call', label: 'IN AN EMERGENCY, CALL', value: '+1 614 555 0178' }]);
+  const longest = '+'.padEnd(W.LIMITS.phone, '9');
+  const crowded = W.frontLayout(value({ contacts: [{ name: 'Claire Hughes', relation: 'Daughter', phone: longest }] }));
+  assert.deepStrictEqual(crowded.auxiliary, [{ key: 'call', label: 'IN AN EMERGENCY, CALL', value: longest }],
+                         'a number with no room beside it stands alone, never cut');
+  const longName = W.frontLayout(value({ contacts: [{ name: 'Maximiliane Alexandra von Hohenstein-Waldburg', relation: 'Tochter', phone: '+49 151 2345 0133' }] }));
+  assert.ok(longName.auxiliary[0].value.endsWith('…'));
+  assert.equal(longName.auxiliary[1].value, '+49 151 2345 0133', 'the number is never shortened');
+  const room = W.FRONT.fullWidth - W.textWidth('+49 151 2345 0133') - W.FRONT.fieldGap;
+  assert.ok(W.textWidth(longName.auxiliary[0].value) <= room);
+});
+
+test('every call label fits beside a 17-character number in every language', () => {
+  for (const lang of LANGS) {
+    const room = W.FRONT.fullWidth - W.textWidth('+33 6 55 50 01 33') - W.FRONT.fieldGap;
+    assert.ok(W.textWidth(W.LABELS[lang].call, 'label') <= room, lang);
+  }
+});
+
+test('no QR code and no barcode on any pass', () => {
+  for (const lang of LANGS) {
+    for (const extra of [{}, ELEANOR, GERMAN, { contacts: [{ name: 'Claire', phone: '+1 614 555 0133' }] }]) {
+      const p = W.buildPassJson(value(Object.assign({}, extra, { lang })), ID, NOW);
+      assert.equal(p.barcode, undefined);
+      assert.equal(p.barcodes, undefined);
+      assert.doesNotMatch(JSON.stringify(p), /PKBarcodeFormat|barcode|tel:/i, lang);
+    }
+  }
+});
+
+test('DNR only ever on the back, never on the front', () => {
+  for (const lang of LANGS) {
+    for (const dnr of ['Yes', 'No', 'Ja', 'Sí']) {
+      const p = W.buildPassJson(value(Object.assign({}, ELEANOR, { lang, dnr })), ID, NOW);
+      const front = JSON.stringify(frontFields(p)) + p.logoText + p.description;
+      assert.doesNotMatch(front, /dnr|resuscit|reanim|wiederbeleb|réanimation/i, lang);
+      assert.ok(!frontFields(p).some((f) => f.value === dnr), lang + ': the answer is not on the front');
+      const back = p.generic.backFields.find((f) => f.key === 'dnr');
+      assert.deepStrictEqual([back.label, back.value], [W.LABELS[lang].dnr, dnr]);
+    }
+  }
+  const sparse = W.frontLayout(value({ dnr: 'Yes' }));
+  assert.deepStrictEqual([sparse.header, sparse.secondary, sparse.auxiliary], [[], [], []], 'a DNR answer alone puts nothing on the front');
+});
+
+/* ---- The back ------------------------------------------------------------------------------- */
+
+test('the back: contacts first, explicit detectors everywhere, the date of birth cannot slip a day', () => {
+  const back = pass().generic.backFields;
+  assert.deepStrictEqual(back.map((f) => f.key), ['contact1', 'contact2', 'allergiesBack', 'dnr', 'directive',
+    'medications', 'conditions', 'bornBack', 'bloodBack', 'hospital', 'language', 'notes', 'asOf', 'about']);
+  assert.deepStrictEqual(back[0], { key: 'contact1', label: 'Emergency contact · Daughter', value: 'Claire Hughes\n+1 614 555 0133',
+                                    dataDetectorTypes: ['PKDataDetectorTypePhoneNumber'] });
+  assert.deepStrictEqual(back.find((f) => f.key === 'allergiesBack').value, 'Penicillin (hives)\nShellfish');
+  const detectors = Object.fromEntries(back.map((f) => [f.key, f.dataDetectorTypes]));
+  assert.deepStrictEqual(detectors, {
+    contact1: ['PKDataDetectorTypePhoneNumber'], contact2: ['PKDataDetectorTypePhoneNumber'], allergiesBack: [], dnr: [],
+    directive: [], medications: [], conditions: [], bornBack: [], bloodBack: [],
+    hospital: ['PKDataDetectorTypePhoneNumber', 'PKDataDetectorTypeAddress'], language: [],
+    notes: ['PKDataDetectorTypePhoneNumber'], asOf: [], about: [],
+  });
+  const born = back.find((f) => f.key === 'bornBack');
+  assert.deepStrictEqual([born.value, born.dateStyle, born.timeStyle, born.ignoresTimeZone],
+                         ['1946-03-14T12:00:00Z', 'PKDateStyleLong', 'PKDateStyleNone', true]);
+  /* Noon UTC is still the 14th from UTC-12 to UTC+11 even without ignoresTimeZone; ignoresTimeZone
+     (Wallet writes the date in the zone it was given) covers UTC+12 to UTC+14. */
+  for (let offset = -12; offset <= 11; offset++) {
+    assert.equal(new Date(Date.parse(born.value) + offset * 36e5).getUTCDate(), 14, 'UTC' + offset);
+  }
+  assert.equal(back.find((f) => f.key === 'about').label, 'About this card');
+  const noRelation = pass({ contacts: [{ name: 'Claire Hughes', phone: '+1 614 555 0133' }] }).generic.backFields[0];
+  assert.equal(noRelation.label, 'Emergency contact');
+});
+
+test('Details as of: the day the app sends; the signing day when it sends none or one too far ahead', () => {
+  const asOf = (extra, now) => W.buildPassJson(value(Object.assign({}, ELEANOR, extra)), ID, now || NOW)
+    .generic.backFields.find((f) => f.key === 'asOf');
+  assert.deepStrictEqual(asOf({}), { key: 'asOf', label: 'Details as of', value: '2026-09-21T12:00:00Z', dataDetectorTypes: [],
+                                     dateStyle: 'PKDateStyleMedium', timeStyle: 'PKDateStyleNone', ignoresTimeZone: true });
+  assert.equal(asOf({ updatedOn: undefined }).value, '2026-10-11T12:00:00Z', 'an app that sends no date gets the signing day');
+  assert.equal(asOf({ updatedOn: '2026-10-12' }).value, '2026-10-12T12:00:00Z', 'a phone east of UTC may already be on the next day');
+  assert.equal(asOf({ updatedOn: '2027-01-01' }).value, '2026-10-11T12:00:00Z', 'a clock that runs ahead is not believed');
+  assert.equal(asOf({ updatedOn: '2019-05-02' }).value, '2019-05-02T12:00:00Z');
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(W.buildPassJson(value(), ID).generic.backFields.find((f) => f.key === 'asOf').value, today + 'T12:00:00Z',
+               'without a pinned time the signing day is today');
+  const legacy = Object.assign({}, ELEANOR);
+  delete legacy.updatedOn;
+  assert.deepStrictEqual(frontFields(pass(legacy)), frontFields(pass()), 'the date never changes the front');
+});
+
+/* ---- Labels ----------------------------------------------------------------------------------- */
+
+const SPEC_LABELS = {
+  logo: ['Emergency card', 'Tarjeta de emergencia', 'Notfallkarte', 'Carte d’urgence', 'Noodkaart'],
+  blood: ['BLOOD TYPE', 'SANGRE', 'BLUTGRUPPE', 'GROUPE SANGUIN', 'BLOEDGROEP'],
+  born: ['BORN {y}', 'NACIMIENTO {y}', 'GEBOREN {y}', 'NAISSANCE {y}', 'GEBOREN {y}'],
+  allergies: ['ALLERGIES', 'ALERGIAS', 'ALLERGIEN', 'ALLERGIES', 'ALLERGIEËN'],
+  conditionsFront: ['CONDITIONS', 'AFECCIONES', 'ERKRANKUNGEN', 'PATHOLOGIES', 'AANDOENINGEN'],
+  call: ['IN AN EMERGENCY, CALL', 'EMERGENCIA: LLAMA A', 'IM NOTFALL ANRUFEN', 'APPELER EN URGENCE', 'BEL IN EEN NOODGEVAL'],
+  callShort: ['CALL', 'LLAMAR', 'ANRUFEN', 'APPELER', 'BELLEN'],
+  phone: ['PHONE', 'TELÉFONO', 'TELEFON', 'TÉLÉPHONE', 'TELEFOON'],
+  hospitalFront: ['PREFERRED HOSPITAL', 'HOSPITAL PREFERIDO', 'BEVORZUGTES KRANKENHAUS', 'HÔPITAL DE PRÉFÉRENCE', 'VOORKEURSZIEKENHUIS'],
+  more: ['+{n} more', '+{n} más', '+{n} weitere', '+{n} autres', '+{n} meer'],
+  contact: ['Emergency contact', 'Contacto de emergencia', 'Notfallkontakt', 'Contact d’urgence', 'Noodcontact'],
+  allergiesBack: ['Allergies and reactions', 'Alergias y reacciones', 'Allergien und Reaktionen', 'Allergies et réactions', 'Allergieën en reacties'],
+  dnr: ['Do not resuscitate (DNR)', 'No reanimar (DNR)', 'Keine Wiederbelebung (DNR)', 'Pas de réanimation (DNR)', 'Niet reanimeren (DNR)'],
+  directive: ['Advance directive', 'Voluntades anticipadas', 'Patientenverfügung', 'Directives anticipées', 'Wilsverklaring'],
+  medications: ['Medications', 'Medicamentos', 'Medikamente', 'Médicaments', 'Medicijnen'],
+  conditions: ['Conditions', 'Afecciones', 'Erkrankungen', 'Pathologies', 'Aandoeningen'],
+  bornBack: ['Date of birth', 'Fecha de nacimiento', 'Geburtsdatum', 'Date de naissance', 'Geboortedatum'],
+  bloodBack: ['Blood type', 'Grupo sanguíneo', 'Blutgruppe', 'Groupe sanguin', 'Bloedgroep'],
+  hospital: ['Preferred hospital', 'Hospital preferido', 'Bevorzugtes Krankenhaus', 'Hôpital de préférence', 'Voorkeursziekenhuis'],
+  language: ['Language spoken', 'Idioma que habla', 'Gesprochene Sprache', 'Langue parlée', 'Gesproken taal'],
+  notes: ['Notes', 'Notas', 'Notizen', 'Notes', 'Notities'],
+  asOf: ['Details as of', 'Datos al', 'Stand der Angaben', 'Informations à jour au', 'Gegevens van'],
+  aboutLabel: ['About this card', 'Sobre esta tarjeta', 'Über diese Karte', 'À propos de cette carte', 'Over deze kaart'],
+  about: [
+    'Made with Provisum from what was entered in the app. Check the details with the person, or their family, whenever you can.',
+    'Hecha con Provisum a partir de lo que se anotó en la app. Confirma los datos con la persona o su familia siempre que puedas.',
+    'Mit Provisum aus den Angaben in der App erstellt. Bitte prüfen Sie die Angaben, wann immer möglich, mit der Person oder ihrer Familie.',
+    'Créée avec Provisum à partir des informations saisies dans l’app. Vérifiez ces informations avec la personne ou sa famille dès que possible.',
+    'Gemaakt met Provisum op basis van wat in de app is ingevuld. Controleer de gegevens waar mogelijk met de persoon of diens familie.',
+  ],
+};
+
+test('labels per language, exactly as designed, and every language has every key', () => {
+  const keys = Object.keys(W.LABELS.en).sort();
+  assert.deepStrictEqual(keys, Object.keys(SPEC_LABELS).concat('description').sort());
+  LANGS.forEach((lang, i) => {
+    assert.deepStrictEqual(Object.keys(W.LABELS[lang]).sort(), keys, lang + ' has every label');
+    for (const [key, values] of Object.entries(SPEC_LABELS)) assert.equal(W.LABELS[lang][key], values[i], lang + '.' + key);
+    assert.equal(W.LABELS[lang].description, W.LABELS[lang].logo, lang);
+  });
+});
+
+test('the labels reach the pass in each language', () => {
+  LANGS.forEach((lang) => {
+    const t = W.LABELS[lang];
+    const p = W.buildPassJson(value(Object.assign({}, ELEANOR, { lang })), ID, NOW);
+    assert.equal(p.logoText, t.logo);
+    assert.equal(p.description, t.description + ': Eleanor Hughes');
+    assert.equal(p.generic.headerFields[0].label, t.blood);
+    assert.equal(p.generic.primaryFields[0].label, t.born.replace('{y}', '1946'));
+    assert.equal(p.generic.secondaryFields[0].label, t.allergies);
+    assert.equal(p.generic.auxiliaryFields[0].label, t.call);
+    const back = Object.fromEntries(p.generic.backFields.map((f) => [f.key, f.label]));
+    assert.deepStrictEqual(back, {
+      contact1: t.contact + ' · Daughter', contact2: t.contact + ' · Son', allergiesBack: t.allergiesBack, dnr: t.dnr,
+      directive: t.directive, medications: t.medications, conditions: t.conditions, bornBack: t.bornBack,
+      bloodBack: t.bloodBack, hospital: t.hospital, language: t.language, notes: t.notes, asOf: t.asOf, about: t.aboutLabel,
+    }, lang);
+  });
+  assert.equal(pass({ lang: 'es' }).generic.headerFields[0].label, 'SANGRE', 'Spanish keeps the whole card name beside a short blood label');
+});
+
+test('no label in any language names a regional form', () => {
+  for (const lang of LANGS) {
+    for (const [key, label] of Object.entries(W.LABELS[lang])) assert.doesNotMatch(label, /POLST|MOLST|POST\b/, lang + '.' + key);
+  }
+});
+
+/* ---- The art ---------------------------------------------------------------------------------- */
+
+const pngSize = (bytes) => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+
+test('the art: nine PNGs at PassKit sizes; six without the sign plate', () => {
+  assert.deepStrictEqual(Object.keys(A.PASS_ART_BASE64).sort(), W.PASS_IMAGES.slice().sort());
+  const want = { icon: 29, logo: 30, thumbnail: 90 };
+  for (const name of W.PASS_IMAGES) {
+    const bytes = Buffer.from(A.PASS_ART_BASE64[name], 'base64');
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', name);
+    const scale = name.includes('@3x') ? 3 : name.includes('@2x') ? 2 : 1;
+    const side = want[name.split(/[@.]/)[0]] * scale;
+    assert.deepStrictEqual(pngSize(bytes), [side, side], name);
+  }
+  assert.equal(W.passImageNames(value(GERMAN)).length, 6);
+  assert.ok(W.passImageNames(value(GERMAN)).every((n) => !n.startsWith('thumbnail')));
+});
+
+/* ---- Manifest, zip, signature ----------------------------------------------------------------- */
 
 test('the manifest lists every file with its SHA-1, sorted', async () => {
   const m = await W.buildManifest({ 'pass.json': new TextEncoder().encode('{}'), 'icon.png': new Uint8Array([1, 2, 3]) });
@@ -144,10 +442,11 @@ function throwawayKeys() {
 
 test('a whole pass: the zip opens, the manifest matches, the signature verifies', async () => {
   const k = throwawayKeys();
-  const files = {
-    'pass.json': new TextEncoder().encode(JSON.stringify(W.buildPassJson(card({ bloodType: 'O+' }).value, ID))),
-    'icon.png': new Uint8Array([137, 80, 78, 71]),
-  };
+  /* Built the way wallet-pass/index.ts builds it: pass.json and the images its layout needs. */
+  const parsed = value(ELEANOR);
+  const files = { 'pass.json': new TextEncoder().encode(JSON.stringify(W.buildPassJson(parsed, ID))) };
+  for (const name of W.passImageNames(parsed)) files[name] = Buffer.from(A.PASS_ART_BASE64[name], 'base64');
+  assert.equal(Object.keys(files).length, 10);
   const manifest = new TextEncoder().encode(JSON.stringify(await W.buildManifest(files)));
   const signature = S.signManifest(forge, manifest, { certPem: k.certPem, keyPem: k.keyPem.replace(/\n/g, '\\n'), wwdrPem: k.caPem });
   const pkpass = Z.zipStore([
@@ -164,9 +463,13 @@ test('a whole pass: the zip opens, the manifest matches, the signature verifies'
     const out = (n) => fs.readFileSync(path.join(dir, 'out', n));
     const crypto = require('node:crypto');
     const listed = JSON.parse(out('manifest.json'));
+    assert.deepStrictEqual(Object.keys(listed).sort(), Object.keys(files).sort());
     for (const name of Object.keys(files)) {
       assert.equal(listed[name], crypto.createHash('sha1').update(out(name)).digest('hex'), name);
     }
+    const passJson = JSON.parse(out('pass.json'));
+    assert.equal(passJson.generic.secondaryFields[0].value, 'Penicillin, Shellfish');
+    assert.equal(passJson.barcodes, undefined);
     fs.writeFileSync(path.join(dir, 'ca.pem'), k.caPem);
     /* openssl prints "Verification successful" and exits 0 only if the
        detached signature covers manifest.json and chains to the CA. */
