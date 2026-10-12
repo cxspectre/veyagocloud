@@ -161,9 +161,10 @@ earlier are flagged red and counted in the stat strip.
 Wallet only accepts passes signed with a Pass Type ID certificate, and the key must not ship
 inside the app. `wallet-pass` is the smallest possible signer: the Provisum app sends the
 emergency-card fields the person chose to show, and gets back a signed `.pkpass`. Nothing from
-the request is stored or logged; the only write is a salted IP hash for the hourly quota
-(`0070_wallet_pass_quota.sql`, deleted after a day). That is what lets Provisum keep its
-"Data Not Collected" privacy label.
+the request is stored or logged. The writes: a salted IP hash per attempt and a bare timestamp per
+signed pass, for the hourly quota (`0070`, `0071`; deleted after a day and an hour), and each app
+install's App Attest key id, public key and counter (`0072`; no IP, nothing from a card). That is
+what lets Provisum keep its "Data Not Collected" privacy label.
 
 - Code: `functions/wallet-pass/index.ts` (handler), `functions/_shared/wallet-pass.ts` (the fields
   it accepts and the one layout it builds), `pkpass-sign.ts` (PKCS #7 detached signature),
@@ -194,6 +195,19 @@ the request is stored or logged; the only write is a salted IP hash for the hour
   the number on a stress pass, raise `FRONT.nameMin` so a long number stands alone. Not done yet:
   the budgets are still the ones measured from SF Pro, not from a device.
 - Tests: `npm test` builds a whole pass with a throwaway CA and verifies it with `openssl`.
+- Quota (`0071`): every attempt counts against its caller (IP, or IPv6 /64), refused ones too;
+  only a pass about to be signed counts toward the global ceiling, so one client can no longer
+  use it up for everyone. `supabase/tests/33-wallet-pass.sql` proves the SQL.
+- App Attest (`0072`, `_shared/app-attest.ts`, `_shared/wallet-pass-flow.ts`): the app attests a
+  Secure Enclave key once (`POST …/wallet-pass/challenge`, then `…/wallet-pass/attest`) and signs
+  every request with an assertion over the body and a fresh challenge. Verified with Web Crypto
+  against Apple's App Attestation root (pinned in the code), tested on real Apple-issued objects
+  and on constructed ones. It refuses nothing until the secret `WALLET_REQUIRE_ATTEST` is `on`;
+  the rollout is in `functions/wallet-pass/MOVE.md`.
+- Dependencies: node-forge only, pinned to 1.4.0 in the import and in
+  `functions/wallet-pass/deno.lock`. The database calls are plain PostgREST requests
+  (`_shared/wallet-pass-db.ts`), so supabase-js is not loaded beside the health details.
+- Its own project: `functions/wallet-pass/MOVE.md` (Supabase secrets are project-wide).
 
 ### One-time setup (needs the Apple Developer account)
 1. developer.apple.com → Certificates, IDs & Profiles → Identifiers → **+** → **Pass Type IDs**.
@@ -207,8 +221,9 @@ the request is stored or logged; the only write is a salted IP hash for the hour
 5. `tools/wallet-pass-secrets.sh ~/path/provisum-pass.p12 ~/Downloads/AppleWWDRCAG4.cer`
    (asks for the .p12 password; sets PASS_TYPE_ID, PASS_TEAM_ID, PASS_CERT_PEM, PASS_KEY_PEM,
    PASS_WWDR_PEM and WALLET_IP_SALT).
-6. `supabase db push` (the quota migration), then
-   `supabase functions deploy wallet-pass --no-verify-jwt`.
+6. `supabase db push` (the quota migrations 0070 and 0071, and 0072 for App Attest), then
+   `supabase functions deploy wallet-pass --no-verify-jwt`. In its own project, run only those
+   three migrations instead (MOVE.md).
 7. In the App ID `app.veyago.Provisum`, turn on the **Wallet** capability and add the pass type,
    so the app can see whether the card is already in Wallet and replace it.
 

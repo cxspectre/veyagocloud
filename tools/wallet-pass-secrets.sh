@@ -4,8 +4,11 @@
 # the private key goes straight from your disk to Supabase, nowhere else.
 #
 #   tools/wallet-pass-secrets.sh ~/Desktop/provisum-pass.p12 ~/Downloads/AppleWWDRCAG4.cer
+#   PROJECT_REF=<ref> tools/wallet-pass-secrets.sh …   # wallet-pass's own project (MOVE.md)
 #
-# Needs: the Supabase CLI linked to the project (supabase link), openssl.
+# Needs: the Supabase CLI (logged in), openssl. Without PROJECT_REF the secrets go to the project
+# `supabase link` points at; with it, to that project only. Supabase secrets are project-wide, so
+# whichever project gets them, every function in it can read them.
 # Writes nothing to the repository; the temporary PEM files are removed on exit.
 set -euo pipefail
 
@@ -13,6 +16,9 @@ P12=${1:?usage: wallet-pass-secrets.sh <pass.p12> <AppleWWDRCAG4.cer>}
 WWDR=${2:?usage: wallet-pass-secrets.sh <pass.p12> <AppleWWDRCAG4.cer>}
 PASS_TYPE_ID=${PASS_TYPE_ID:-pass.app.veyago.Provisum.emergency}
 TEAM_ID=${TEAM_ID:-BGDHS535L3}
+PROJECT_REF=${PROJECT_REF:-}
+TARGET=()
+if [[ -n "$PROJECT_REF" ]]; then TARGET=(--project-ref "$PROJECT_REF"); fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -44,5 +50,5 @@ print "Certificate: $SUBJECT"
   print "WALLET_IP_SALT=$(openssl rand -hex 32)"
 } > "$WORK/secrets.env"
 
-supabase secrets set --env-file "$WORK/secrets.env"
-print "Done. Six secrets set for wallet-pass; the temporary files are gone."
+supabase secrets set "${TARGET[@]}" --env-file "$WORK/secrets.env"
+print "Done. Six secrets set for wallet-pass on ${PROJECT_REF:-the linked project}; the temporary files are gone."
