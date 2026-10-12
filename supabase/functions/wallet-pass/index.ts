@@ -6,45 +6,61 @@
  *          PASS_CERT_PEM    the Pass Type ID certificate, PEM
  *          PASS_KEY_PEM     its private key, unencrypted PEM
  *          PASS_WWDR_PEM    Apple WWDR intermediate certificate (G4), PEM
- *          WALLET_IP_SALT   salt for the IP hash (any long random string)
+ *          WALLET_IP_SALT   salt for the IP hash (any long random string); also keys the challenges
  *          tools/wallet-pass-secrets.sh sets all of them from a .p12.
- * Migration: 0070_wallet_pass_quota.sql
+ *          WALLET_REQUIRE_ATTEST  "on" refuses requests without a valid App Attest assertion.
+ *                           Off by default: switch it on only once real devices show
+ *                           "wallet-pass: attestation ok" in the logs (MOVE.md, App Attest).
+ *          WALLET_ATTEST_ALLOW_DEVELOPMENT  "on" also accepts Xcode-signed (sandbox) keys. Never in
+ *                           production.
+ *          WALLET_ATTEST_APP_ID  only if the App ID prefix is not PASS_TEAM_ID.
+ *          SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY come from Supabase itself.
+ * Migrations: 0070_wallet_pass_quota.sql, 0071_wallet_pass_signed_ceiling.sql,
+ *             0072_wallet_pass_attest_keys.sql
+ * Dependencies: node-forge, pinned to 1.4.0 here and in deno.lock. Nothing else from npm.
  *
- * Why it exists: Wallet only accepts passes signed with a Pass Type ID
- * certificate, and Apple says never to sign on the device (the key would ship
- * inside the app). So the app sends the card fields the person chose to show,
- * and this signs them. It is deliberately forgetful:
+ * Why it exists: Wallet only accepts passes signed with a Pass Type ID certificate, and Apple says
+ * never to sign on the device (the key would ship inside the app). So the app sends the card fields
+ * the person chose to show, and this signs them. It is deliberately forgetful:
  *
- *   • Nothing from the request is stored, and nothing from it is logged —
- *     not the body, not a name, not an error that quotes it. The only thing
- *     written anywhere is a salted hash of the caller's IP for the quota,
- *     deleted after a day. Provisum's "Data Not Collected" label depends on it.
- *   • It only ever builds one layout (the emergency card) from a fixed set of
- *     cleaned, clipped fields (_shared/wallet-pass.ts), so it cannot be used to
- *     sign arbitrary passes under the Provisum pass type.
- *   • It is meant for the app, not for web pages: a request with an Origin
- *     header (every browser sends one on a cross-origin POST) is refused.
- *   • A per-IP and a global hourly quota live in Postgres; the limiter failing
- *     means "no", never "yes".
+ *   • Nothing from the request is stored, and nothing from it is logged — not the body, not a
+ *     name, not an error that quotes it. What is written: a salted hash of the caller's IP (or
+ *     IPv6 /64) per attempt and a bare timestamp per signed pass, both deleted after a day; and,
+ *     for App Attest, each install's key id, public key and counter (no IP, nothing from a card).
+ *   • It only ever builds one layout (the emergency card) from a fixed set of cleaned, clipped
+ *     fields (_shared/wallet-pass.ts), so it cannot be used to sign arbitrary passes under the
+ *     Provisum pass type. With App Attest on, only the genuine app on a real device gets one.
+ *   • It is meant for the app, not for web pages: a request with an Origin header is refused.
+ *   • A per-caller and a global hourly quota live in Postgres; the global one counts signed passes
+ *     only, so refusals cannot use it up. The limiter failing means "no", never "yes".
  *
- * node-forge's one open advisory (GHSA-86w9-cpqp-85rv) is in signature
- * VERIFICATION; this function only signs, with its own keys.
+ * Everything that decides an answer is in _shared/wallet-pass-flow.ts (tested); this file only
+ * wires in the secrets, the database and the signer.
+ *
+ * node-forge's one open advisory (GHSA-86w9-cpqp-85rv) is in signature VERIFICATION; this function
+ * only signs with it. App Attest's certificates are verified with Web Crypto (_shared/x509-ec.ts).
  */
 
 import forge from 'npm:node-forge@1.4.0';
-import { createClient } from 'npm:@supabase/supabase-js@2';
-import { buildManifest, buildPassJson, parseCardRequest, passImageNames } from '../_shared/wallet-pass.ts';
+import { buildManifest, buildPassJson, passImageNames, type CardRequest } from '../_shared/wallet-pass.ts';
 import { signManifest } from '../_shared/pkpass-sign.ts';
 import { zipStore } from '../_shared/zip-store.ts';
 import { PASS_ART_BASE64 } from '../_shared/wallet-pass-art.ts';
+import { handleWalletPass } from '../_shared/wallet-pass-flow.ts';
+import { postgrestRpc } from '../_shared/wallet-pass-db.ts';
 
-const MAX_BODY_BYTES = 16 * 1024;
+/* The app whose App Attest keys are accepted, after the team id: "<team>.app.veyago.Provisum". */
+const APP_BUNDLE_ID = 'app.veyago.Provisum';
 
-function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
+interface Config {
+  passType: string;
+  team: string;
+  cert: string;
+  key: string;
+  wwdr: string;
+  salt: string;
+  supabaseUrl: string;
+  serviceKey: string;
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -54,22 +70,30 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 function secret(name: string): string {
   const v = Deno.env.get(name);
   if (!v) throw new Error('missing secret ' + name);
   return v;
 }
 
-Deno.serve(async (req: Request) => {
-  if (req.method !== 'POST') return json({ ok: false, error: 'method' }, 405);
-  if (req.headers.get('origin')) return json({ ok: false, error: 'forbidden' }, 403);
+const switchedOn = (name: string) => /^(on|true|1|yes)$/i.test(Deno.env.get(name) ?? '');
 
-  let config: { passType: string; team: string; cert: string; key: string; wwdr: string; salt: string };
+async function buildPass(card: CardRequest, config: Config): Promise<Uint8Array> {
+  const passJson = buildPassJson(card, { passTypeIdentifier: config.passType, teamIdentifier: config.team });
+  const files: Record<string, Uint8Array> = { 'pass.json': new TextEncoder().encode(JSON.stringify(passJson)) };
+  /* Nine images, or six when the allergies need the whole row and the sign plate gives way. */
+  for (const name of passImageNames(card)) files[name] = base64ToBytes(PASS_ART_BASE64[name]);
+  const manifest = new TextEncoder().encode(JSON.stringify(await buildManifest(files)));
+  const signature = signManifest(forge, manifest, { certPem: config.cert, keyPem: config.key, wwdrPem: config.wwdr });
+  return zipStore([
+    ...Object.keys(files).sort().map((name) => ({ name, data: files[name] })),
+    { name: 'manifest.json', data: manifest },
+    { name: 'signature', data: signature },
+  ]);
+}
+
+Deno.serve((req: Request) => {
+  let config: Config;
   try {
     config = {
       passType: secret('PASS_TYPE_ID'),
@@ -78,57 +102,27 @@ Deno.serve(async (req: Request) => {
       key: secret('PASS_KEY_PEM'),
       wwdr: secret('PASS_WWDR_PEM'),
       salt: secret('WALLET_IP_SALT'),
+      supabaseUrl: secret('SUPABASE_URL'),
+      serviceKey: secret('SUPABASE_SERVICE_ROLE_KEY'),
     };
   } catch (err) {
     console.error('wallet-pass: not configured:', (err as Error).message);
-    return json({ ok: false, error: 'server' }, 500);
-  }
-
-  /* Read the body ourselves so an oversized one is refused before parsing. */
-  const raw = new Uint8Array(await req.arrayBuffer());
-  if (raw.length > MAX_BODY_BYTES) return json({ ok: false, error: 'too-large' }, 413);
-  let body: unknown;
-  try {
-    body = JSON.parse(new TextDecoder().decode(raw));
-  } catch {
-    return json({ ok: false, error: 'Unreadable request.' }, 400);
-  }
-  const parsed = parseCardRequest(body);
-  if (!parsed.ok) return json({ ok: false, error: parsed.error, field: parsed.field }, 400);
-
-  /* The client IP from the edge's own headers only (see website-enquiry for why
-     the LAST x-forwarded-for hop is the trustworthy one). */
-  const xff = (req.headers.get('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  const ip = req.headers.get('cf-connecting-ip') ?? xff[xff.length - 1] ?? 'unknown';
-  const ipHash = await sha256Hex(ip + '|' + config.salt);
-  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  const { data: allowed, error: quotaErr } = await admin.rpc('take_wallet_pass_quota', { p_ip_hash: ipHash });
-  if (quotaErr) {
-    console.error('wallet-pass: quota check failed:', quotaErr.message);
-    return json({ ok: false, error: 'server' }, 500);
-  }
-  if (allowed !== true) return json({ ok: false, error: 'rate-limited' }, 429);
-
-  try {
-    const passJson = buildPassJson(parsed.value, { passTypeIdentifier: config.passType, teamIdentifier: config.team });
-    const files: Record<string, Uint8Array> = { 'pass.json': new TextEncoder().encode(JSON.stringify(passJson)) };
-    /* Nine images, or six when the allergies need the whole row and the sign plate gives way. */
-    for (const name of passImageNames(parsed.value)) files[name] = base64ToBytes(PASS_ART_BASE64[name]);
-    const manifest = new TextEncoder().encode(JSON.stringify(await buildManifest(files)));
-    const signature = signManifest(forge, manifest, { certPem: config.cert, keyPem: config.key, wwdrPem: config.wwdr });
-    const pkpass = zipStore([
-      ...Object.keys(files).sort().map((name) => ({ name, data: files[name] })),
-      { name: 'manifest.json', data: manifest },
-      { name: 'signature', data: signature },
-    ]);
-    return new Response(pkpass, {
-      status: 200,
-      headers: { 'Content-Type': 'application/vnd.apple.pkpass', 'Cache-Control': 'no-store' },
+    return new Response(JSON.stringify({ ok: false, error: 'server' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
     });
-  } catch (err) {
-    /* The message of a signing failure never contains card text, but log only
-       its name to be certain nothing personal reaches the logs. */
-    console.error('wallet-pass: could not build the pass:', (err as Error).name);
-    return json({ ok: false, error: 'server' }, 500);
   }
+  return handleWalletPass(req, {
+    config: {
+      salt: config.salt,
+      requireAttest: switchedOn('WALLET_REQUIRE_ATTEST'),
+      allowDevelopment: switchedOn('WALLET_ATTEST_ALLOW_DEVELOPMENT'),
+      appId: Deno.env.get('WALLET_ATTEST_APP_ID') || config.team + '.' + APP_BUNDLE_ID,
+    },
+    rpc: postgrestRpc(fetch, config.supabaseUrl, config.serviceKey),
+    signPass: (card) => buildPass(card, config),
+    now: () => new Date(),
+    random: (length) => crypto.getRandomValues(new Uint8Array(length)),
+    log: (level, message) => (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(message),
+  });
 });
