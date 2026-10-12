@@ -371,9 +371,9 @@ export function textWidth(text: string, style: 'value' | 'label' = 'value'): num
 
 /* Room on the front, in points of VALUE17, on the narrowest iPhone (375 pt screen, 343 pt pass,
    14 pt padding): a field beside the 90 pt thumbnail, and a field across the whole pass; each
-   keeps 8 pt to spare. Before release, sign passes whose allergy value measures 200, 210, 220
-   and 300 pt, open them on a 375 pt iPhone, and set each budget to the widest uncut value minus
-   4. fieldGap: between the contact's name and the number. relationMax: characters; a longer
+   keeps 8 pt to spare. Not yet checked on a device: before release, build the passes of
+   tools/wallet-pass-calibration.js (allergy values of known width), open them on a 375 pt and a
+   430 pt iPhone, and set each budget to the widest uncut value minus 4. fieldGap: between the contact's name and the number. relationMax: characters; a longer
    relation labels the number PHONE. nameMin: below this much room the name gives way and the
    number stands alone. */
 export const FRONT = { besideThumbnail: 205, fullWidth: 307, fieldGap: 16, relationMax: 16, nameMin: 48 } as const;

@@ -177,8 +177,12 @@ the request is stored or logged; the only write is a salted IP hash for the hour
   emergency card last changed) fills "Details as of" on the back; without it the pass shows the
   signing day, so older apps still get a pass.
 - Before a release that changes the front: the room budgets (`FRONT` in `wallet-pass.ts`) assume a
-  375 pt iPhone. Sign passes whose allergy line measures 200, 210, 220 and 300 pt by `textWidth`,
-  open them on a 375 pt iPhone and set each budget to the widest uncut value minus 4.
+  375 pt iPhone. `node tools/wallet-pass-calibration.js` builds signed passes whose allergy line
+  measures a known width by `textWidth` (195 to 330 pt, with and without the sign plate, a ruler,
+  no allergies, a long name), with the Pass Type ID from `PASS_CERT_PEM`, `PASS_KEY_PEM` and
+  `PASS_WWDR_PEM` exported in your own shell (a device opens nothing else). Open them on a 375 pt
+  and a 430 pt iPhone, screenshot the fronts, and set each budget to the widest uncut value minus
+  4. Not done yet: the budgets are still the ones measured from SF Pro, not from a device.
 - Tests: `npm test` builds a whole pass with a throwaway CA and verifies it with `openssl`.
 
 ### One-time setup (needs the Apple Developer account)
