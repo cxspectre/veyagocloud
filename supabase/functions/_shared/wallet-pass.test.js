@@ -166,11 +166,13 @@ test('long allergy lists: every value fits its room, names the most it can, and 
       const v = f.secondary[0].value;
       const room = f.thumbnail ? W.FRONT.besideThumbnail : W.FRONT.fullWidth;
       assert.ok(W.textWidth(v) <= room, lang + ': ' + v + ' is ' + W.textWidth(v) + ' pt, room ' + room);
-      const listed = W.frontList(allergies, room, W.LABELS[lang].more);
+      const t = W.LABELS[lang];
+      const listed = W.frontList(allergies, room, t.more, t.moreOne);
       assert.equal(listed.value, v);
       if (listed.named < allergies.length) {
         const rest = allergies.length - listed.named;
-        assert.ok(v.endsWith(' ' + W.LABELS[lang].more.replace('{n}', String(rest))) || v.endsWith(' +' + rest), lang + ': ' + v);
+        const words = (rest === 1 ? t.moreOne : t.more).replace('{n}', String(rest));
+        assert.ok(v.endsWith(' ' + words) || v.endsWith(' +' + rest), lang + ': ' + v);
       }
     }
   }
@@ -182,6 +184,28 @@ test('long allergy lists: every value fits its room, names the most it can, and 
   assert.equal(huge.named, 1);
   assert.match(huge.value, /^A+… \+19 more$/, 'one allergen cut with "…", the rest counted');
   assert.deepStrictEqual(W.frontList([], 205, '+{n} more'), { value: '', named: 0 });
+});
+
+test('the count agrees with its number: French says "+1 autre" and "+2 autres"', () => {
+  const fr = W.LABELS.fr;
+  const conditions = (list) => W.frontLayout(value({ lang: 'fr', conditions: list })).secondary[0].value;
+  const oneShort = ['Fibrillation auriculaire', 'Diabète de type 2'];
+  assert.equal(W.frontList(oneShort, W.FRONT.fullWidth, fr.more, fr.moreOne).value, 'Fibrillation auriculaire +1 autre');
+  assert.equal(conditions(oneShort), 'Fibrillation auriculaire +1', 'beside the plate only the bare count fits, never "+1 autres"');
+  assert.equal(conditions(['Asthme', 'Diabète de type 2 insulinodépendant']), 'Asthme +1 autre');
+  assert.equal(conditions(['Asthme', 'Diabète de type 2', 'Hypothyroïdie', 'Arthrose']), 'Asthme +3 autres');
+  assert.equal(W.frontList(['Asthme', 'Diabète de type 2', 'Hypothyroïdie', 'Arthrose'], W.FRONT.fullWidth, fr.more, fr.moreOne).value,
+               'Asthme, Diabète de type 2 +2 autres');
+  assert.equal(W.frontList(['A'.repeat(60), 'Latex'], 205, fr.more, fr.moreOne).value.endsWith(' +1 autre'), true, 'cut first name');
+  for (const lang of LANGS) {
+    for (const list of [oneShort, ['Asthme', 'Diabète de type 2 insulinodépendant'], Array.from({ length: 6 }, (_, i) => 'Allergène ' + i)]) {
+      assert.doesNotMatch(W.frontLayout(value({ lang, allergies: list })).secondary[0].value, /\+1 autres/, lang);
+    }
+  }
+  for (const lang of ['en', 'es', 'de', 'nl']) {
+    assert.equal(W.LABELS[lang].moreOne, W.LABELS[lang].more, lang + ' says one and many the same way');
+  }
+  assert.equal(W.frontLayout(value({ conditions: ['Asthma', 'Type 2 diabetes, insulin-dependent'] })).secondary[0].value, 'Asthma +1 more');
 });
 
 test('no allergies: conditions take the row; no contact: the hospital takes the call row; empty: nothing', () => {
@@ -310,6 +334,40 @@ test('Details as of: the day the app sends; the signing day when it sends none o
   assert.deepStrictEqual(frontFields(pass(legacy)), frontFields(pass()), 'the date never changes the front');
 });
 
+/* ---- The contract with the app ---------------------------------------------------------------- */
+
+/* The body Provisum sends, byte for byte: WalletPassRequest.encoded() (sorted keys, absent fields
+   left out) for the person in ProvisumTests/WalletPassRequestTests.swift
+   (testDefaultsSendOnlyWhatAStrangerNeeds), the card last saved on Sep 21, 2026. The day goes as
+   `updatedOn`, the only name this service reads; under any other name it would be dropped like any
+   unknown key, and the pass would show the signing day instead. */
+const APP_BODY = '{"allergies":["Penicillin (hives)","Shellfish"],"bloodType":"A+",' +
+  '"contacts":[{"name":"David Hughes","phone":"(614) 555-0133","relation":"Son"}],' +
+  '"hospital":"Riverside Methodist Hospital","lang":"en","name":"Eleanor Hughes",' +
+  '"serial":"8b0a4f7e-2d3c-4e5f-9a1b-0c2d3e4f5a6b","updatedOn":"2026-09-21"}';
+
+test('the contract: every key the app sends is read, and its day reaches "Details as of"', () => {
+  const body = JSON.parse(APP_BODY);
+  const parsed = W.parseCardRequest(body);
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  const read = Object.keys(parsed.value);
+  for (const key of Object.keys(body)) assert.ok(read.includes(key), 'the app sends "' + key + '", which this service never reads');
+  for (const c of body.contacts) assert.deepStrictEqual(Object.keys(c).sort(), Object.keys(parsed.value.contacts[0]).sort());
+
+  const p = W.buildPassJson(parsed.value, ID, NOW);
+  const asOf = p.generic.backFields.find((f) => f.key === 'asOf');
+  assert.equal(asOf.value, '2026-09-21T12:00:00Z', 'the day the card changed, not the signing day (Oct 11)');
+  assert.deepStrictEqual(p.generic.primaryFields, [{ key: 'name', value: 'Eleanor Hughes' }]);
+  assert.deepStrictEqual(p.generic.secondaryFields, [{ key: 'allergies', label: 'ALLERGIES', value: 'Penicillin, Shellfish' }]);
+  assert.deepStrictEqual(p.generic.auxiliaryFields.map((f) => f.value), ['David Hughes', '(614) 555-0133']);
+
+  /* The same body with the day under another name: this is what the test above guards against. */
+  const renamed = Object.assign({}, body, { updated: body.updatedOn });
+  delete renamed.updatedOn;
+  const ignored = W.buildPassJson(W.parseCardRequest(renamed).value, ID, NOW).generic.backFields.find((f) => f.key === 'asOf');
+  assert.equal(ignored.value, '2026-10-11T12:00:00Z');
+});
+
 /* ---- Labels ----------------------------------------------------------------------------------- */
 
 const SPEC_LABELS = {
@@ -323,6 +381,7 @@ const SPEC_LABELS = {
   phone: ['PHONE', 'TELÉFONO', 'TELEFON', 'TÉLÉPHONE', 'TELEFOON'],
   hospitalFront: ['PREFERRED HOSPITAL', 'HOSPITAL PREFERIDO', 'BEVORZUGTES KRANKENHAUS', 'HÔPITAL DE PRÉFÉRENCE', 'VOORKEURSZIEKENHUIS'],
   more: ['+{n} more', '+{n} más', '+{n} weitere', '+{n} autres', '+{n} meer'],
+  moreOne: ['+{n} more', '+{n} más', '+{n} weitere', '+{n} autre', '+{n} meer'],
   contact: ['Emergency contact', 'Contacto de emergencia', 'Notfallkontakt', 'Contact d’urgence', 'Noodcontact'],
   allergiesBack: ['Allergies and reactions', 'Alergias y reacciones', 'Allergien und Reaktionen', 'Allergies et réactions', 'Allergieën en reacties'],
   dnr: ['Do not resuscitate (DNR)', 'No reanimar (DNR)', 'Keine Wiederbelebung (DNR)', 'Pas de réanimation (DNR)', 'Niet reanimeren (DNR)'],

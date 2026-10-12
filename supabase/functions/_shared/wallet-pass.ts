@@ -162,7 +162,8 @@ export function parseCardRequest(body: unknown): ParseResult {
 
 /* The pass speaks the language the app does. Front labels are capitals as Wallet shows them.
    The resuscitation label names the wish the same way in every country (no form of any one
-   region); it only ever appears on the back. */
+   region); it only ever appears on the back. `moreOne` is the count when exactly one is left
+   (French: "+1 autre", "+2 autres"); the other languages say both the same way. */
 export const LABELS: Record<PassLanguage, Record<string, string>> = {
   en: {
     logo: 'Emergency card',
@@ -176,6 +177,7 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     phone: 'PHONE',
     hospitalFront: 'PREFERRED HOSPITAL',
     more: '+{n} more',
+    moreOne: '+{n} more',
     contact: 'Emergency contact',
     allergiesBack: 'Allergies and reactions',
     dnr: 'Do not resuscitate (DNR)',
@@ -203,6 +205,7 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     phone: 'TELÉFONO',
     hospitalFront: 'HOSPITAL PREFERIDO',
     more: '+{n} más',
+    moreOne: '+{n} más',
     contact: 'Contacto de emergencia',
     allergiesBack: 'Alergias y reacciones',
     dnr: 'No reanimar (DNR)',
@@ -231,6 +234,7 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     phone: 'TELEFON',
     hospitalFront: 'BEVORZUGTES KRANKENHAUS',
     more: '+{n} weitere',
+    moreOne: '+{n} weitere',
     contact: 'Notfallkontakt',
     allergiesBack: 'Allergien und Reaktionen',
     dnr: 'Keine Wiederbelebung (DNR)',
@@ -258,6 +262,7 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     phone: 'TÉLÉPHONE',
     hospitalFront: 'HÔPITAL DE PRÉFÉRENCE',
     more: '+{n} autres',
+    moreOne: '+{n} autre',
     contact: 'Contact d’urgence',
     allergiesBack: 'Allergies et réactions',
     dnr: 'Pas de réanimation (DNR)',
@@ -285,6 +290,7 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     phone: 'TELEFOON',
     hospitalFront: 'VOORKEURSZIEKENHUIS',
     more: '+{n} meer',
+    moreOne: '+{n} meer',
     contact: 'Noodcontact',
     allergiesBack: 'Allergieën en reacties',
     dnr: 'Niet reanimeren (DNR)',
@@ -401,21 +407,23 @@ export function bareItem(item: string): string {
    1. every item with its reaction            'Latex (rash), Shellfish'
    2. every item, names only                  'Penicillin, Shellfish'
    3. the first k names + ' +N more', and when that names fewer, + ' +N'   (largest k)
-   4. the first name cut with '…' + ' +N more'. */
-export function frontList(items: string[], budget: number, more: string): { value: string; named: number } {
+   4. the first name cut with '…' + ' +N more'.
+   `more` counts the rest ('+{n} more'); `moreOne` is used when exactly one is left. */
+export function frontList(items: string[], budget: number, more: string, moreOne: string = more): { value: string; named: number } {
   if (!items.length) return { value: '', named: 0 };
   const full = items.join(', ');
   if (textWidth(full) <= budget) return { value: full, named: items.length };
   const names = items.map(bareItem);
   if (textWidth(names.join(', ')) <= budget) return { value: names.join(', '), named: items.length };
+  const count = (rest: number) => ' ' + (rest === 1 ? moreOne : more).replace('{n}', String(rest));
   for (let k = names.length - 1; k > 0; k--) {
     const rest = names.length - k;
-    for (const tail of [' ' + more.replace('{n}', String(rest)), ' +' + rest]) {
+    for (const tail of [count(rest), ' +' + rest]) {
       const text = names.slice(0, k).join(', ') + tail;
       if (textWidth(text) <= budget) return { value: text, named: k };
     }
   }
-  const tail = names.length > 1 ? ' ' + more.replace('{n}', String(names.length - 1)) : '';
+  const tail = names.length > 1 ? count(names.length - 1) : '';
   return { value: clip(names[0], budget - textWidth(tail)) + tail, named: 1 };
 }
 
@@ -441,14 +449,14 @@ export function frontLayout(card: CardRequest): FrontLayout {
   const secondary: Field[] = [];
   let thumbnail = true;
   if (card.allergies.length) {
-    const beside = frontList(card.allergies, FRONT.besideThumbnail, t.more);
-    const wide = frontList(card.allergies, FRONT.fullWidth, t.more);
+    const beside = frontList(card.allergies, FRONT.besideThumbnail, t.more, t.moreOne);
+    const wide = frontList(card.allergies, FRONT.fullWidth, t.more, t.moreOne);
     // The emblem gives way when, without it, the row names more allergens.
     if (wide.named > beside.named) thumbnail = false;
     secondary.push({ key: 'allergies', label: t.allergies, value: thumbnail ? beside.value : wide.value });
   } else if (card.conditions.length) {
     secondary.push({ key: 'conditions', label: t.conditionsFront,
-                     value: frontList(card.conditions, FRONT.besideThumbnail, t.more).value });
+                     value: frontList(card.conditions, FRONT.besideThumbnail, t.more, t.moreOne).value });
   }
 
   const first = card.contacts.find((c) => c.phone);
