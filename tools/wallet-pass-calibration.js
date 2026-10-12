@@ -16,13 +16,19 @@
  *   none          no allergies (the conditions take the row)
  *   long-name     a 39-character name (does Wallet shrink the name or cut it?)
  *   call-ruler    the call row, one field across the pass
+ *   stress-de     the whole German stress pass as the app would send it: the 39-character name,
+ *   stress-es     six allergies, and the 19-character "+49 171 555 0133 12" right-aligned beside
+ *                 a long contact name (does Wallet keep the number whole?); Spanish puts "AB−"
+ *                 beside the longest logo text
  *
  * Open them on a 375 pt iPhone (SE) and a 430 pt one; set FRONT.besideThumbnail and
- * FRONT.fullWidth to the widest uncut value minus 4. A real device only opens passes signed with
- * the Pass Type ID certificate: export PASS_CERT_PEM, PASS_KEY_PEM and PASS_WWDR_PEM (the same
- * values as the wallet-pass function's secrets) in your own shell first. --throwaway is for trying
- * the files elsewhere (a Simulator may or may not accept them; untested). Nothing is uploaded and
- * no key is written anywhere; the files land in --out (default: a folder in the system temp dir).
+ * FRONT.fullWidth to the widest uncut value minus 4. If Wallet cuts the number on a stress pass
+ * (it splits the call row its own way), raise FRONT.nameMin until that number stands alone. A
+ * real device only opens passes signed with the Pass Type ID certificate: export PASS_CERT_PEM,
+ * PASS_KEY_PEM and PASS_WWDR_PEM (the same values as the wallet-pass function's secrets) in your
+ * own shell first. --throwaway is for trying the files elsewhere (a device refuses them; a
+ * Simulator most likely does too, unconfirmed). Nothing is uploaded and no key is written
+ * anywhere; the files land in --out (default: a folder in the system temp dir).
  */
 'use strict';
 
@@ -104,8 +110,29 @@ function cases(W) {
   list.push({ key: 'none', request: { allergies: [], conditions: ['Atrial fibrillation', 'Type 2 diabetes'] } });
   list.push({ key: 'long-name', request: { name: 'Maria-Theresia van den Berghe-Schönfeld' } });
   list.push({ key: 'call-ruler', callValue: RULER });
+  list.push({ key: 'stress-de', whole: STRESS_DE });
+  list.push({ key: 'stress-es', whole: STRESS_ES });
   return list;
 }
+
+/* The stress passes, whole: everything long at once, with the DNR status as the app sends it. */
+const STRESS_DE = {
+  lang: 'de', name: 'Maria-Theresia van den Berghe-Schönfeld', dateOfBirth: '1938-11-02', bloodType: 'AB\u2212',
+  allergies: ['Penicillin (Anaphylaxie)', 'Acetylsalicylsäure (Asthmaanfall)', 'Latex (Ausschlag)',
+              'Kontrastmittel mit Jod (Kreislaufkollaps)', 'Erdnüsse', 'Pflaster'],
+  medications: ['Bisoprolol 2,5 mg', 'Torasemid 10 mg', 'Insulin glargin 18 IE', 'Metformin 500 mg', 'Apixaban 2,5 mg'],
+  conditions: ['Herzinsuffizienz NYHA III', 'Chronische Niereninsuffizienz Stadium 3b', 'Herzschrittmacher'],
+  contacts: [{ name: 'Johanna van den Berghe-Schönfeld', relation: 'Enkelin', phone: '+49 171 555 0133 12' },
+             { name: 'Friedrich-Wilhelm Schönfeld', relation: 'Neffe', phone: '+49 30 555 0178' }],
+  hospital: 'Universitätsklinikum Hamburg-Eppendorf, Zentrale Notaufnahme', language: 'Niederländisch, etwas Deutsch',
+  directive: 'Ja. Kopie beim Hausarzt und im Nachttisch', dnr: 'Formular vorhanden', updatedOn: '2026-09-21',
+};
+const STRESS_ES = Object.assign({}, STRESS_DE, {
+  lang: 'es', dnr: 'Formulario disponible', directive: 'Sí. Copia en el médico de cabecera',
+  allergies: ['Penicilina (anafilaxia)', 'Ácido acetilsalicílico (crisis asmática)', 'Látex (erupción)',
+              'Contraste yodado (colapso circulatorio)', 'Cacahuetes', 'Esparadrapo'],
+  contacts: [{ name: 'Johanna van den Berghe-Schönfeld', relation: 'Nieta', phone: '+49 171 555 0133 12' }],
+});
 
 const BASE = {
   lang: 'en', name: 'Eleanor Hughes', dateOfBirth: '1946-03-14', bloodType: 'O+', allergies: ['Penicillin (hives)', 'Shellfish'],
@@ -121,7 +148,7 @@ async function main() {
   const index = [];
   for (const [i, c] of cases(W).entries()) {
     const serial = 'ca11b2a7-0000-4000-8000-' + String(i + 1).padStart(12, '0');
-    const parsed = W.parseCardRequest(Object.assign({ serial }, BASE, c.request || {}));
+    const parsed = W.parseCardRequest(Object.assign({ serial }, c.whole || Object.assign({}, BASE, c.request || {})));
     if (!parsed.ok) throw new Error(c.key + ': ' + parsed.error);
     const pass = W.buildPassJson(parsed.value, ID);
     let images = W.passImageNames(parsed.value);
@@ -130,7 +157,7 @@ async function main() {
       images = c.plate ? W.PASS_IMAGES : W.PASS_IMAGES.filter((n) => !n.startsWith('thumbnail'));
     }
     if (c.callValue) pass.generic.auxiliaryFields = [{ key: 'call', label: 'IN AN EMERGENCY, CALL', value: c.callValue }];
-    pass.logoText = c.key;
+    if (!c.whole) pass.logoText = c.key;
     pass.description = 'Calibration ' + c.key;
     const files = { 'pass.json': new TextEncoder().encode(JSON.stringify(pass)) };
     for (const name of images) files[name] = Buffer.from(A.PASS_ART_BASE64[name], 'base64');
@@ -139,7 +166,7 @@ async function main() {
     const pkpass = Z.zipStore([...Object.keys(files).sort().map((name) => ({ name, data: files[name] })),
                                { name: 'manifest.json', data: manifest }, { name: 'signature', data: signature }]);
     fs.writeFileSync(path.join(opts.dir, c.key + '.pkpass'), pkpass);
-    const value = c.allergyValue ?? c.callValue ?? '';
+    const value = c.allergyValue ?? c.callValue ?? (c.whole ? c.whole.contacts[0].phone : '');
     index.push({ key: c.key, points: value ? Number(W.textWidth(value).toFixed(2)) : null, plate: images.length === 9, value });
   }
   fs.writeFileSync(path.join(opts.dir, 'index.json'), JSON.stringify(index, null, 2) + '\n');

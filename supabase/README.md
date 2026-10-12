@@ -171,18 +171,28 @@ the request is stored or logged; the only write is a salted IP hash for the hour
   `assets/wallet-pass/*.png` with `tools/draw-wallet-art.py` first; `--embed-only` skips drawing).
 - Layout: a generic pass in the app's emergency red, no barcode. Front: blood type (header), the
   name with "BORN <year>", the allergies (or the conditions) beside the Star of Life sign plate,
-  and who to call (or the preferred hospital). Resuscitation wishes are only ever on the back.
-  The plate gives way when the allergies need the whole row (six images instead of nine).
+  and who to call (or the preferred hospital; the contact's name is cut at a whole word, never
+  right after "van" or "de"). Resuscitation wishes are only ever on the back, and the DNR line is
+  a form's status ("Form on file" / "No form on file"): a bare "Yes"/"No"/"Ja"/"Nein" from an
+  older app is turned into that status, never shown under "Do not resuscitate (DNR)". The back
+  starts with the whole name, which the front may cut. The plate gives way when the allergies need
+  the whole row (six images instead of nine).
 - Request: every field but `serial` and `name` is optional. `updatedOn` (YYYY-MM-DD, the day the
   emergency card last changed) fills "Details as of" on the back; without it the pass shows the
-  signing day, so older apps still get a pass.
+  signing day, so older apps still get a pass. `_shared/wallet-pass-request.fixture.json` is the
+  app's encoded request byte for byte (the same file is `ProvisumTests/Fixtures/wallet-pass-request.json`
+  in the app, checked against `WalletPassRequest.encoded()`): change both together.
 - Before a release that changes the front: the room budgets (`FRONT` in `wallet-pass.ts`) assume a
   375 pt iPhone. `node tools/wallet-pass-calibration.js` builds signed passes whose allergy line
   measures a known width by `textWidth` (195 to 330 pt, with and without the sign plate, a ruler,
-  no allergies, a long name), with the Pass Type ID from `PASS_CERT_PEM`, `PASS_KEY_PEM` and
-  `PASS_WWDR_PEM` exported in your own shell (a device opens nothing else). Open them on a 375 pt
-  and a 430 pt iPhone, screenshot the fronts, and set each budget to the widest uncut value minus
-  4. Not done yet: the budgets are still the ones measured from SF Pro, not from a device.
+  no allergies, a long name, the call row) and the German and Spanish stress passes (a
+  39-character name, six allergies, the 19-character number "+49 171 555 0133 12" right-aligned),
+  with the Pass Type ID from `PASS_CERT_PEM`, `PASS_KEY_PEM` and `PASS_WWDR_PEM` exported in your
+  own shell (a device or Simulator opens nothing else). Open them on a 375 pt and a 430 pt iPhone
+  (drag the files onto a Simulator window, or AirDrop them), screenshot the fronts, and set
+  `FRONT.besideThumbnail` and `FRONT.fullWidth` to the widest uncut value minus 4. If Wallet cuts
+  the number on a stress pass, raise `FRONT.nameMin` so a long number stands alone. Not done yet:
+  the budgets are still the ones measured from SF Pro, not from a device.
 - Tests: `npm test` builds a whole pass with a throwaway CA and verifies it with `openssl`.
 
 ### One-time setup (needs the Apple Developer account)

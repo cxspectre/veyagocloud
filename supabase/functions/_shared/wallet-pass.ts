@@ -5,8 +5,9 @@
  * sign plate beside the name, and the front in the order a stranger needs it: who this is, what
  * not to give, who to call. Front values are budgeted in points of SF Pro so Wallet never cuts an
  * allergen mid-word. No barcode, and nothing about resuscitation on the front: a pass is not an
- * order. Every back field names its data detectors, and dates are written so no time zone can
- * move them to the day before.
+ * order; on the back the DNR line is a form's status, never a bare yes or no. The back starts with
+ * the whole name. Every back field names its data detectors, and dates are written so no time zone
+ * can move them to the day before.
  *
  * The card lives on the person's iPhone and nowhere else. When they add it to
  * Wallet, the app sends the fields THEY chose to show to wallet-pass, which
@@ -162,8 +163,10 @@ export function parseCardRequest(body: unknown): ParseResult {
 
 /* The pass speaks the language the app does. Front labels are capitals as Wallet shows them.
    The resuscitation label names the wish the same way in every country (no form of any one
-   region); it only ever appears on the back. `moreOne` is the count when exactly one is left
-   (French: "+1 autre", "+2 autres"); the other languages say both the same way. */
+   region); it only ever appears on the back, and its value is a form's status (`dnrOnFile`,
+   `dnrNone`), never a bare yes or no (see dnrStatus). `nameBack` heads the back, where the whole
+   name can always be read. `moreOne` is the count when exactly one is left (French: "+1 autre",
+   "+2 autres"); the other languages say both the same way. */
 export const LABELS: Record<PassLanguage, Record<string, string>> = {
   en: {
     logo: 'Emergency card',
@@ -178,9 +181,12 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     hospitalFront: 'PREFERRED HOSPITAL',
     more: '+{n} more',
     moreOne: '+{n} more',
+    nameBack: 'Name',
     contact: 'Emergency contact',
     allergiesBack: 'Allergies and reactions',
     dnr: 'Do not resuscitate (DNR)',
+    dnrOnFile: 'Form on file',
+    dnrNone: 'No form on file',
     directive: 'Advance directive',
     medications: 'Medications',
     conditions: 'Conditions',
@@ -206,9 +212,12 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     hospitalFront: 'HOSPITAL PREFERIDO',
     more: '+{n} más',
     moreOne: '+{n} más',
+    nameBack: 'Nombre',
     contact: 'Contacto de emergencia',
     allergiesBack: 'Alergias y reacciones',
     dnr: 'No reanimar (DNR)',
+    dnrOnFile: 'Formulario disponible',
+    dnrNone: 'Sin formulario',
     directive: 'Voluntades anticipadas',
     medications: 'Medicamentos',
     conditions: 'Afecciones',
@@ -235,9 +244,12 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     hospitalFront: 'BEVORZUGTES KRANKENHAUS',
     more: '+{n} weitere',
     moreOne: '+{n} weitere',
+    nameBack: 'Name',
     contact: 'Notfallkontakt',
     allergiesBack: 'Allergien und Reaktionen',
     dnr: 'Keine Wiederbelebung (DNR)',
+    dnrOnFile: 'Formular vorhanden',
+    dnrNone: 'Kein Formular vorhanden',
     directive: 'Patientenverfügung',
     medications: 'Medikamente',
     conditions: 'Erkrankungen',
@@ -263,9 +275,12 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     hospitalFront: 'HÔPITAL DE PRÉFÉRENCE',
     more: '+{n} autres',
     moreOne: '+{n} autre',
+    nameBack: 'Nom',
     contact: 'Contact d’urgence',
     allergiesBack: 'Allergies et réactions',
     dnr: 'Pas de réanimation (DNR)',
+    dnrOnFile: 'Formulaire existant',
+    dnrNone: 'Aucun formulaire',
     directive: 'Directives anticipées',
     medications: 'Médicaments',
     conditions: 'Pathologies',
@@ -291,9 +306,12 @@ export const LABELS: Record<PassLanguage, Record<string, string>> = {
     hospitalFront: 'VOORKEURSZIEKENHUIS',
     more: '+{n} meer',
     moreOne: '+{n} meer',
+    nameBack: 'Naam',
     contact: 'Noodcontact',
     allergiesBack: 'Allergieën en reacties',
     dnr: 'Niet reanimeren (DNR)',
+    dnrOnFile: 'Formulier aanwezig',
+    dnrNone: 'Geen formulier',
     directive: 'Wilsverklaring',
     medications: 'Medicijnen',
     conditions: 'Aandoeningen',
@@ -397,6 +415,25 @@ export function clipPlace(text: string, budget: number): string {
   return clip(text, budget);
 }
 
+/* Lowercase words that begin a surname. A name cut right after one ('Johanna van…') reads like a
+   whole name ('Johanna Van'), so the cut goes before it ('Johanna…'). */
+const SURNAME_PARTICLES = new Set(['van', 'von', 'de', 'den', 'der', 'du', 'da', 'di', 'la', 'le', 'ten', 'ter',
+  'del', 'des', 'dos', 'das', 'zu', 'zur', 'y']);
+
+/* A person's name: whole if it fits `budget`; else the most whole words that fit with '…', never
+   ending on a particle; a first word too wide even alone is cut at a character. */
+export function clipName(name: string, budget: number): string {
+  if (textWidth(name) <= budget) return name;
+  const words = name.split(' ');
+  for (let k = words.length - 1; k > 0; k--) {
+    let end = k;
+    while (end > 1 && SURNAME_PARTICLES.has(words[end - 1])) end--;
+    const text = words.slice(0, end).join(' ').replace(/[\s,·\-–]+$/, '') + '…';
+    if (text !== '…' && textWidth(text) <= budget) return text;
+  }
+  return clip(name, budget);
+}
+
 /* 'Penicillin (hives)' -> 'Penicillin'. */
 export function bareItem(item: string): string {
   const m = /^(.*?)\s*\([^()]*\)\s*$/.exec(item);
@@ -469,9 +506,9 @@ export function frontLayout(card: CardRequest): FrontLayout {
 }
 
 /* The call row: the name on the left, the number (never shortened) on the right under the
-   relation. The name gets what the number and its label leave; a long call label gives way to
-   the short one first. A contact without a name, or a number too long to leave the name room,
-   is the number alone. */
+   relation. The name gets what the number and its label leave, cut at a whole word (clipName); a
+   long call label gives way to the short one first. A contact without a name, or a number too
+   long to leave the name room, is the number alone. */
 function callFields(contact: EmergencyContact, lang: PassLanguage): Field[] {
   const t = LABELS[lang];
   const relation = contact.relation.trim();
@@ -482,7 +519,7 @@ function callFields(contact: EmergencyContact, lang: PassLanguage): Field[] {
     return [{ key: 'call', label: t.call, value: contact.phone }];
   }
   return [
-    { key: 'call', label: textWidth(t.call, 'label') <= room ? t.call : t.callShort, value: clip(contact.name, room) },
+    { key: 'call', label: textWidth(t.call, 'label') <= room ? t.call : t.callShort, value: clipName(contact.name, room) },
     { key: 'callPhone', label: phoneLabel, value: contact.phone, textAlignment: 'PKTextAlignmentRight' },
   ];
 }
@@ -491,22 +528,40 @@ const NO_LINKS: string[] = [];
 const PHONE_LINKS = ['PKDataDetectorTypePhoneNumber'];
 const PLACE_LINKS = ['PKDataDetectorTypePhoneNumber', 'PKDataDetectorTypeAddress'];
 
-/* Pass Details, in order: who to call, what not to give, wishes, then the rest. A field whose value
-   is empty is left out. Every field names its data detectors (left out, Wallet turns on all of
-   them, and a dose or a date becomes a link). Dates are noon UTC with ignoresTimeZone, so Wallet
-   writes the same calendar day in every time zone, in the reader's own format. */
+/* Bare answers, in the five languages, any case, a full stop allowed: what apps before the form's
+   status sent ("Yes", "Sí", "Nein"). */
+const YES_WORDS = new Set(['yes', 'sí', 'si', 'ja', 'oui']);
+const NO_WORDS = new Set(['no', 'nein', 'non', 'nee']);
+
+/* The DNR value as a form's status. Under "Do not resuscitate (DNR)" a bare "No" or "Nein" reads
+   like an order ("Keine Wiederbelebung: Nein"), so a bare yes becomes "Form on file" and a bare no
+   "No form on file", in the pass's language; anything else (the app's own status text) is shown
+   as sent. */
+export function dnrStatus(value: string, lang: PassLanguage): string {
+  const word = value.normalize('NFC').trim().replace(/\.$/, '').trim().toLocaleLowerCase(lang);
+  if (YES_WORDS.has(word)) return LABELS[lang].dnrOnFile;
+  if (NO_WORDS.has(word)) return LABELS[lang].dnrNone;
+  return value;
+}
+
+/* Pass Details, in order: the whole name (the front may cut it), who to call, what not to give,
+   wishes, then the rest. A field whose value is empty is left out. Every field names its data
+   detectors (left out, Wallet turns on all of them, and a dose or a date becomes a link). Dates
+   are noon UTC with ignoresTimeZone, so Wallet writes the same calendar day in every time zone,
+   in the reader's own format. */
 export function backFields(card: CardRequest, now: Date): Field[] {
   const t = LABELS[card.lang];
   const back: Field[] = [];
   const add = (key: string, label: string, value: string, links: string[] = NO_LINKS, extra: Field = {}) => {
     if (value) back.push({ key, label, value, dataDetectorTypes: links, ...extra });
   };
+  add('nameBack', t.nameBack, card.name);
   card.contacts.forEach((c, i) => {
     add('contact' + (i + 1), c.relation ? t.contact + ' · ' + c.relation : t.contact,
         [c.name, c.phone].filter(Boolean).join('\n'), PHONE_LINKS);
   });
   add('allergiesBack', t.allergiesBack, card.allergies.join('\n'));
-  add('dnr', t.dnr, card.dnr);
+  add('dnr', t.dnr, card.dnr && dnrStatus(card.dnr, card.lang));
   add('directive', t.directive, card.directive);
   add('medications', t.medications, card.medications.join('\n'));
   add('conditions', t.conditions, card.conditions.join('\n'));

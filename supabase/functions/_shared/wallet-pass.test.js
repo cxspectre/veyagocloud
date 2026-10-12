@@ -42,7 +42,7 @@ const ELEANOR = {
              { name: 'David Hughes', relation: 'Son', phone: '+1 614 555 0178' }],
   medications: ['Eliquis 5 mg, twice a day'], conditions: ['Atrial fibrillation'],
   hospital: 'Riverside Methodist Hospital, Columbus', language: 'English',
-  directive: 'Yes. Blue folder in the hall closet', dnr: 'No', notes: 'Call 614 555 0100 first',
+  directive: 'Yes. Blue folder in the hall closet', dnr: 'No form on file', notes: 'Call 614 555 0100 first',
   updatedOn: '2026-09-21',
 };
 /* The harder German sample: three long allergies, +49 numbers. */
@@ -51,7 +51,7 @@ const GERMAN = Object.assign({}, ELEANOR, {
   allergies: ['Penicillin (Nesselsucht)', 'Acetylsalicylsäure (Atemnot)', 'Kontrastmittel mit Jod (Kreislaufkollaps)'],
   contacts: [{ name: 'Claire Hughes', relation: 'Tochter', phone: '+49 151 2345 0133' },
              { name: 'David Hughes', relation: 'Sohn', phone: '+49 30 5550 1780' }],
-  hospital: 'Charité – Campus Virchow-Klinikum, Berlin', dnr: 'Nein', directive: 'Ja. Blauer Ordner im Flurschrank',
+  hospital: 'Charité – Campus Virchow-Klinikum, Berlin', dnr: 'Kein Formular vorhanden', directive: 'Ja. Blauer Ordner im Flurschrank',
 });
 const pass = (extra) => W.buildPassJson(value(Object.assign({}, ELEANOR, extra || {})), ID, NOW);
 const FRONT_AREAS = ['headerFields', 'primaryFields', 'secondaryFields', 'auxiliaryFields'];
@@ -225,7 +225,7 @@ test('empty fields are left out, never shown as blanks or "None"', () => {
   assert.deepStrictEqual(p.generic.primaryFields, [{ key: 'name', value: 'Eleanor Hughes' }]);
   assert.deepStrictEqual(p.generic.secondaryFields, []);
   assert.deepStrictEqual(p.generic.auxiliaryFields, []);
-  assert.deepStrictEqual(p.generic.backFields.map((f) => f.key), ['asOf', 'about']);
+  assert.deepStrictEqual(p.generic.backFields.map((f) => f.key), ['nameBack', 'asOf', 'about']);
   for (const lang of LANGS) {
     for (const extra of [{}, ELEANOR, { allergies: ['Latex'] }, { contacts: [{ name: '', phone: '112' }] }]) {
       const all = Object.values(W.buildPassJson(value(Object.assign({}, extra, { lang })), ID, NOW).generic).flat();
@@ -249,10 +249,34 @@ test('the call row: the label shortens beside a long number; a long relation lab
   assert.deepStrictEqual(crowded.auxiliary, [{ key: 'call', label: 'IN AN EMERGENCY, CALL', value: longest }],
                          'a number with no room beside it stands alone, never cut');
   const longName = W.frontLayout(value({ contacts: [{ name: 'Maximiliane Alexandra von Hohenstein-Waldburg', relation: 'Tochter', phone: '+49 151 2345 0133' }] }));
-  assert.ok(longName.auxiliary[0].value.endsWith('…'));
+  assert.equal(longName.auxiliary[0].value, 'Maximiliane…', 'cut at a whole word ("Maximiliane A…" would read as an initial)');
   assert.equal(longName.auxiliary[1].value, '+49 151 2345 0133', 'the number is never shortened');
   const room = W.FRONT.fullWidth - W.textWidth('+49 151 2345 0133') - W.FRONT.fieldGap;
   assert.ok(W.textWidth(longName.auxiliary[0].value) <= room);
+});
+
+test('the call row cuts a name at a whole word, never right after "van", "von", "de"…', () => {
+  /* "Johanna van…" reads like a whole name ("Johanna Van"); "Johanna…" is plainly cut. */
+  const call = (name, phone) => W.frontLayout(value({ lang: 'de', contacts: [{ name, relation: 'Enkelin', phone }] })).auxiliary[0].value;
+  assert.equal(call('Johanna van den Berghe-Schönfeld', '+49 171 555 0133 12'), 'Johanna…');
+  assert.equal(call('María de la Cruz Fernández-Villanueva', '+49 171 555 0133 12'), 'María…');
+  assert.equal(call('Claire Hughes', '+49 171 555 0133 12'), 'Claire Hughes', 'a name that fits is whole');
+  assert.equal(W.clipName('Ludwig van Beethoven', W.textWidth('Ludwig van Bee')), 'Ludwig…');
+  assert.equal(W.clipName('Anna Maria von Stein', W.textWidth('Anna Maria von St')), 'Anna Maria…');
+  assert.equal(W.clipName('Pieter Van Dijk', W.textWidth('Pieter Van Di')), 'Pieter Van…', 'a capital "Van" is part of the surname as written');
+  assert.equal(W.clipName('Wolfeschlegelsteinhausenberger Hubert', 100), W.clip('Wolfeschlegelsteinhausenberger Hubert', 100),
+               'a first word too wide even alone is cut at a character');
+  for (const lang of LANGS) {
+    for (const name of ['Johanna van den Berghe-Schönfeld', 'Jean-Baptiste de la Fontaine du Bois', 'Anna ter Horst van der Veen']) {
+      for (const phone of ['+49 171 555 0133 12', '+33 6 55 50 01 33', '+1 614 555 0133']) {
+        const aux = W.frontLayout(value({ lang, contacts: [{ name, relation: 'Enkelin', phone }] })).auxiliary;
+        const room = W.FRONT.fullWidth - Math.max(W.textWidth(phone), W.textWidth('ENKELIN', 'label')) - W.FRONT.fieldGap;
+        assert.ok(W.textWidth(aux[0].value) <= room, lang + ': ' + aux[0].value);
+        assert.doesNotMatch(aux[0].value, /\b(van|von|de|den|der|du|da|di|la|le|ten|ter)…$/, lang + ': ' + aux[0].value);
+        assert.equal(aux[1].value, phone);
+      }
+    }
+  }
 });
 
 test('every call label fits beside a 17-character number in every language', () => {
@@ -273,33 +297,75 @@ test('no QR code and no barcode on any pass', () => {
   }
 });
 
+/* Every bare answer an app has sent or could send, in the five languages and any case. */
+const YES = ['Yes', 'yes', 'YES', 'Yes.', 'Sí', 'sí', 'SÍ', 'Si', 'si', 'Ja', 'ja', 'JA', 'Oui', 'oui'];
+const NO = ['No', 'no', 'NO', 'No.', 'Nein', 'nein', 'NEIN', 'Non', 'non', 'Nee', 'nee'];
+const BARE = /^(yes|no|sí|si|ja|nein|oui|non|nee)$/i;
+
 test('DNR only ever on the back, never on the front', () => {
   for (const lang of LANGS) {
-    for (const dnr of ['Yes', 'No', 'Ja', 'Sí']) {
+    for (const dnr of [...YES, ...NO, 'No form on file', W.LABELS[lang].dnrOnFile]) {
       const p = W.buildPassJson(value(Object.assign({}, ELEANOR, { lang, dnr })), ID, NOW);
       const front = JSON.stringify(frontFields(p)) + p.logoText + p.description;
-      assert.doesNotMatch(front, /dnr|resuscit|reanim|wiederbeleb|réanimation/i, lang);
+      assert.doesNotMatch(front, /dnr|resuscit|reanim|wiederbeleb|réanimation|formular|form on file|formulaire|formulier/i, lang);
       assert.ok(!frontFields(p).some((f) => f.value === dnr), lang + ': the answer is not on the front');
       const back = p.generic.backFields.find((f) => f.key === 'dnr');
-      assert.deepStrictEqual([back.label, back.value], [W.LABELS[lang].dnr, dnr]);
+      assert.equal(back.label, W.LABELS[lang].dnr);
+      assert.deepStrictEqual(back.dataDetectorTypes, []);
     }
   }
-  const sparse = W.frontLayout(value({ dnr: 'Yes' }));
+  const sparse = W.frontLayout(value({ dnr: 'Form on file' }));
   assert.deepStrictEqual([sparse.header, sparse.secondary, sparse.auxiliary], [[], [], []], 'a DNR answer alone puts nothing on the front');
+});
+
+test('the DNR line is never a bare yes or no in any language: it says whether a form is on file', () => {
+  /* Under "Do not resuscitate (DNR)", "No" (or the German double negative "Keine Wiederbelebung
+     (DNR): Nein") reads like an order on a phone. The app before the form's status sent exactly that. */
+  for (const lang of LANGS) {
+    const t = W.LABELS[lang];
+    for (const dnr of [...YES, ...NO]) {
+      const back = W.buildPassJson(value({ lang, dnr }), ID, NOW).generic.backFields.find((f) => f.key === 'dnr');
+      assert.doesNotMatch(back.value, BARE, lang + ': "' + dnr + '" reached the pass bare');
+      assert.equal(back.value, YES.includes(dnr) ? t.dnrOnFile : t.dnrNone, lang + ': ' + dnr);
+    }
+    assert.doesNotMatch(t.dnrOnFile, BARE);
+    assert.doesNotMatch(t.dnrNone, BARE);
+  }
+  /* The app's own status text, and anything else, is shown as sent. */
+  assert.equal(W.dnrStatus('Kein Formular vorhanden', 'de'), 'Kein Formular vorhanden');
+  assert.equal(W.dnrStatus('Form on file', 'de'), 'Form on file');
+  assert.equal(W.dnrStatus('Yes, in the blue folder', 'en'), 'Yes, in the blue folder');
+  assert.equal(W.dnrStatus('Nono', 'en'), 'Nono');
+  assert.equal(W.dnrStatus('Sí', 'es'), W.LABELS.es.dnrOnFile, 'a decomposed accent is the same word');
+  assert.equal(pass({ dnr: '' }).generic.backFields.find((f) => f.key === 'dnr'), undefined, 'no answer, no line');
+});
+
+test('the back starts with the whole name, which the front may cut', () => {
+  const long = 'Maria-Theresia van den Berghe-Schönfeld';
+  for (const lang of LANGS) {
+    for (const extra of [{}, ELEANOR, { name: long }]) {
+      const p = W.buildPassJson(value(Object.assign({}, extra, { lang })), ID, NOW);
+      const first = p.generic.backFields[0];
+      assert.deepStrictEqual(first, { key: 'nameBack', label: W.LABELS[lang].nameBack, value: p.generic.primaryFields[0].value,
+                                      dataDetectorTypes: [] }, lang);
+    }
+  }
+  assert.equal(W.buildPassJson(value({ name: long }), ID, NOW).generic.backFields[0].value, long);
 });
 
 /* ---- The back ------------------------------------------------------------------------------- */
 
-test('the back: contacts first, explicit detectors everywhere, the date of birth cannot slip a day', () => {
+test('the back: the name, then contacts, explicit detectors everywhere, the date of birth cannot slip a day', () => {
   const back = pass().generic.backFields;
-  assert.deepStrictEqual(back.map((f) => f.key), ['contact1', 'contact2', 'allergiesBack', 'dnr', 'directive',
+  assert.deepStrictEqual(back.map((f) => f.key), ['nameBack', 'contact1', 'contact2', 'allergiesBack', 'dnr', 'directive',
     'medications', 'conditions', 'bornBack', 'bloodBack', 'hospital', 'language', 'notes', 'asOf', 'about']);
-  assert.deepStrictEqual(back[0], { key: 'contact1', label: 'Emergency contact · Daughter', value: 'Claire Hughes\n+1 614 555 0133',
+  assert.deepStrictEqual(back[1], { key: 'contact1', label: 'Emergency contact · Daughter', value: 'Claire Hughes\n+1 614 555 0133',
                                     dataDetectorTypes: ['PKDataDetectorTypePhoneNumber'] });
   assert.deepStrictEqual(back.find((f) => f.key === 'allergiesBack').value, 'Penicillin (hives)\nShellfish');
+  assert.equal(back.find((f) => f.key === 'dnr').value, 'No form on file');
   const detectors = Object.fromEntries(back.map((f) => [f.key, f.dataDetectorTypes]));
   assert.deepStrictEqual(detectors, {
-    contact1: ['PKDataDetectorTypePhoneNumber'], contact2: ['PKDataDetectorTypePhoneNumber'], allergiesBack: [], dnr: [],
+    nameBack: [], contact1: ['PKDataDetectorTypePhoneNumber'], contact2: ['PKDataDetectorTypePhoneNumber'], allergiesBack: [], dnr: [],
     directive: [], medications: [], conditions: [], bornBack: [], bloodBack: [],
     hospital: ['PKDataDetectorTypePhoneNumber', 'PKDataDetectorTypeAddress'], language: [],
     notes: ['PKDataDetectorTypePhoneNumber'], asOf: [], about: [],
@@ -313,7 +379,7 @@ test('the back: contacts first, explicit detectors everywhere, the date of birth
     assert.equal(new Date(Date.parse(born.value) + offset * 36e5).getUTCDate(), 14, 'UTC' + offset);
   }
   assert.equal(back.find((f) => f.key === 'about').label, 'About this card');
-  const noRelation = pass({ contacts: [{ name: 'Claire Hughes', phone: '+1 614 555 0133' }] }).generic.backFields[0];
+  const noRelation = pass({ contacts: [{ name: 'Claire Hughes', phone: '+1 614 555 0133' }] }).generic.backFields[1];
   assert.equal(noRelation.label, 'Emergency contact');
 });
 
@@ -337,16 +403,16 @@ test('Details as of: the day the app sends; the signing day when it sends none o
 /* ---- The contract with the app ---------------------------------------------------------------- */
 
 /* The body Provisum sends, byte for byte: WalletPassRequest.encoded() (sorted keys, absent fields
-   left out) for the person in ProvisumTests/WalletPassRequestTests.swift
-   (testDefaultsSendOnlyWhatAStrangerNeeds), the card last saved on Sep 21, 2026. The day goes as
-   `updatedOn`, the only name this service reads; under any other name it would be dropped like any
-   unknown key, and the pass would show the signing day instead. */
-const APP_BODY = '{"allergies":["Penicillin (hives)","Shellfish"],"bloodType":"A+",' +
-  '"contacts":[{"name":"David Hughes","phone":"(614) 555-0133","relation":"Son"}],' +
-  '"hospital":"Riverside Methodist Hospital","lang":"en","name":"Eleanor Hughes",' +
-  '"serial":"8b0a4f7e-2d3c-4e5f-9a1b-0c2d3e4f5a6b","updatedOn":"2026-09-21"}';
+   left out) for the default person in ProvisumTests/WalletPassRequestTests.swift, the card last
+   saved on Sep 21, 2026. The same file is in the app (ProvisumTests/Fixtures/wallet-pass-request.json),
+   whose test checks encoded() against it byte for byte, so a change to what the app sends fails
+   there until both copies change. The day goes as `updatedOn`, the only name this service reads;
+   under any other name it would be dropped like any unknown key, and the pass would show the
+   signing day instead. */
+const APP_BODY = fs.readFileSync(path.join(__dirname, 'wallet-pass-request.fixture.json'), 'utf8');
 
 test('the contract: every key the app sends is read, and its day reaches "Details as of"', () => {
+  assert.ok(!APP_BODY.endsWith('\n'), 'the fixture is the encoded body exactly, with no newline added');
   const body = JSON.parse(APP_BODY);
   const parsed = W.parseCardRequest(body);
   assert.ok(parsed.ok, JSON.stringify(parsed));
@@ -382,9 +448,13 @@ const SPEC_LABELS = {
   hospitalFront: ['PREFERRED HOSPITAL', 'HOSPITAL PREFERIDO', 'BEVORZUGTES KRANKENHAUS', 'HÔPITAL DE PRÉFÉRENCE', 'VOORKEURSZIEKENHUIS'],
   more: ['+{n} more', '+{n} más', '+{n} weitere', '+{n} autres', '+{n} meer'],
   moreOne: ['+{n} more', '+{n} más', '+{n} weitere', '+{n} autre', '+{n} meer'],
+  nameBack: ['Name', 'Nombre', 'Name', 'Nom', 'Naam'],
   contact: ['Emergency contact', 'Contacto de emergencia', 'Notfallkontakt', 'Contact d’urgence', 'Noodcontact'],
   allergiesBack: ['Allergies and reactions', 'Alergias y reacciones', 'Allergien und Reaktionen', 'Allergies et réactions', 'Allergieën en reacties'],
   dnr: ['Do not resuscitate (DNR)', 'No reanimar (DNR)', 'Keine Wiederbelebung (DNR)', 'Pas de réanimation (DNR)', 'Niet reanimeren (DNR)'],
+  /* The app's own status strings (Localizable.xcstrings), word for word. */
+  dnrOnFile: ['Form on file', 'Formulario disponible', 'Formular vorhanden', 'Formulaire existant', 'Formulier aanwezig'],
+  dnrNone: ['No form on file', 'Sin formulario', 'Kein Formular vorhanden', 'Aucun formulaire', 'Geen formulier'],
   directive: ['Advance directive', 'Voluntades anticipadas', 'Patientenverfügung', 'Directives anticipées', 'Wilsverklaring'],
   medications: ['Medications', 'Medicamentos', 'Medikamente', 'Médicaments', 'Medicijnen'],
   conditions: ['Conditions', 'Afecciones', 'Erkrankungen', 'Pathologies', 'Aandoeningen'],
@@ -426,7 +496,7 @@ test('the labels reach the pass in each language', () => {
     assert.equal(p.generic.auxiliaryFields[0].label, t.call);
     const back = Object.fromEntries(p.generic.backFields.map((f) => [f.key, f.label]));
     assert.deepStrictEqual(back, {
-      contact1: t.contact + ' · Daughter', contact2: t.contact + ' · Son', allergiesBack: t.allergiesBack, dnr: t.dnr,
+      nameBack: t.nameBack, contact1: t.contact + ' · Daughter', contact2: t.contact + ' · Son', allergiesBack: t.allergiesBack, dnr: t.dnr,
       directive: t.directive, medications: t.medications, conditions: t.conditions, bornBack: t.bornBack,
       bloodBack: t.bloodBack, hospital: t.hospital, language: t.language, notes: t.notes, asOf: t.asOf, about: t.aboutLabel,
     }, lang);
