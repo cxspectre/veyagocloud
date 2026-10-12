@@ -16,7 +16,7 @@
  *          WALLET_ATTEST_APP_ID  only if the App ID prefix is not PASS_TEAM_ID.
  *          SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY come from Supabase itself.
  * Migrations: 0070_wallet_pass_quota.sql, 0071_wallet_pass_signed_ceiling.sql,
- *             0072_wallet_pass_attest_keys.sql
+ *             0072_wallet_pass_attest_keys.sql, 0073_wallet_pass_quota_blocks.sql
  * Dependencies: node-forge, pinned to 1.4.0 here and in deno.lock. Nothing else from npm.
  *
  * Why it exists: Wallet only accepts passes signed with a Pass Type ID certificate, and Apple says
@@ -25,14 +25,16 @@
  *
  *   • Nothing from the request is stored, and nothing from it is logged — not the body, not a
  *     name, not an error that quotes it. What is written: a salted hash of the caller's IP (or
- *     IPv6 /64) per attempt and a bare timestamp per signed pass, both deleted after a day; and,
- *     for App Attest, each install's key id, public key and counter (no IP, nothing from a card).
+ *     IPv6 /64, /56 and /48) per attempt and a bare timestamp per signed pass, both deleted after a
+ *     day; and, for App Attest, each install's key id, public key and counter, with days only (no
+ *     IP, nothing from a card).
  *   • It only ever builds one layout (the emergency card) from a fixed set of cleaned, clipped
  *     fields (_shared/wallet-pass.ts), so it cannot be used to sign arbitrary passes under the
  *     Provisum pass type. With App Attest on, only the genuine app on a real device gets one.
  *   • It is meant for the app, not for web pages: a request with an Origin header is refused.
  *   • A per-caller and a global hourly quota live in Postgres; the global one counts signed passes
- *     only, so refusals cannot use it up. The limiter failing means "no", never "yes".
+ *     only, so refusals cannot use it up, and requests without App Attest proof get only a share
+ *     of it. The limiter failing means "no", never "yes".
  *
  * Everything that decides an answer is in _shared/wallet-pass-flow.ts (tested); this file only
  * wires in the secrets, the database and the signer.

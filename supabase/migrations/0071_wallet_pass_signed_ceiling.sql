@@ -14,8 +14,10 @@
 --   • take_wallet_pass_signing: only a request about to be signed takes a place under the global
 --     ceiling. wallet_pass_signings holds one bare timestamp per such request: no IP hash, nothing
 --     from the card, and it is held only for the hour the ceiling looks at.
--- So one caller can take at most its own 20 places an hour, and filling the ceiling takes 100
--- separate callers that each get through (with App Attest on, 100 genuine devices).
+-- So one caller can take at most its own 20 places an hour. That alone does not stop one client
+-- filling the ceiling: a hosting customer can be routed thousands of /64s, and one genuine (or
+-- jailbroken) device can sign any body with App Attest. 0073 adds per-/56 and per-/48 limits, a
+-- daily limit per App Attest key, and a share of the ceiling that unattested requests can't exceed.
 --
 -- Safe on top of 0070: it adds a table and two functions, replaces take_wallet_pass_quota under the
 -- same signature (a wallet-pass deployed before this migration keeps working, now with the new

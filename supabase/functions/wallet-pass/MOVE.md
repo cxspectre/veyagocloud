@@ -16,7 +16,7 @@ A project of its own holds only the Wallet secrets and the three Wallet tables. 
 
 ## What the owner does
 
-Run everything from the website repo root, on a branch that has migrations 0070 to 0072. Never
+Run everything from the website repo root, on a branch that has migrations 0070 to 0073. Never
 run `supabase db push` against the new project: it would create the whole workspace schema there.
 
 1. **Create the project.** Dashboard → New project, in the Veyago organization. Name it
@@ -35,6 +35,7 @@ run `supabase db push` against the new project: it would create the whole worksp
    - `supabase/migrations/0070_wallet_pass_quota.sql`
    - `supabase/migrations/0071_wallet_pass_signed_ceiling.sql`
    - `supabase/migrations/0072_wallet_pass_attest_keys.sql`
+   - `supabase/migrations/0073_wallet_pass_quota_blocks.sql`
 
    Then paste `supabase/tests/33-wallet-pass.sql` and run it: every row must say `PASS` (it rolls
    back, nothing stays).
@@ -109,6 +110,8 @@ run `supabase db push` against the new project: it would create the whole worksp
    drop function if exists public.register_wallet_pass_attest_key(text, text, text);
    drop function if exists public.wallet_pass_attest_key(text);
    drop function if exists public.advance_wallet_pass_attest_counter(text, bigint);
+   drop function if exists public.take_wallet_pass_place(boolean, int, int);
+   drop function if exists public.use_wallet_pass_attest_key(text, bigint, int);
    drop table if exists public.wallet_pass_attempts, public.wallet_pass_signings,
                         public.wallet_pass_attest_keys;
    ```

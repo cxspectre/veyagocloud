@@ -1,10 +1,12 @@
--- 33-wallet-pass.sql — the Wallet signing service's quota (0070 + 0071) and App Attest keys (0072).
+-- 33-wallet-pass.sql — the Wallet signing service's quota (0070 + 0071 + 0073) and App Attest keys
+-- (0072 + 0073).
 --
 -- What it proves: refused attempts count against their caller but never use up the global ceiling
 -- (the denial of service 0071 closes); a caller hammering stays refused without writing a row per
 -- request; old rows stop counting and are deleted; 0070's take_wallet_pass_quota still works with
 -- the new rule; an attested key is stored once, its counter only rises, and an unknown key has no
--- row; none of it is reachable by anon or a signed-in browser.
+-- row; unattested requests take only their share of the ceiling, a key only its passes for the day,
+-- and key rows hold days only; none of it is reachable by anon or a signed-in browser.
 --
 -- Every hash is random and every limit is passed in, relative to what is already in the tables, so
 -- the suite reads the same on a busy live project. Everything is rolled back.
@@ -126,7 +128,59 @@ begin
   end;
 end $$;
 
--- ── 6. Out of reach of anything but the service role ─────────────────────────────────────────
+-- ── 6. 0073: unattested requests get a share of the ceiling, attested ones the rest ───────────
+do $$
+declare
+  before int := pg_temp.signings();
+  answers text := '';
+begin
+  -- Room for 3 more in all, of which 1 unattested.
+  answers := public.take_wallet_pass_place(false, before + 3, (select count(*)::int from public.wallet_pass_signings
+                                                               where not attested and created_at >= now() - interval '1 hour') + 1)::text;
+  answers := answers || ' ' || public.take_wallet_pass_place(false, before + 3, (select count(*)::int from public.wallet_pass_signings
+                                                               where not attested and created_at >= now() - interval '1 hour'))::text;
+  answers := answers || ' ' || public.take_wallet_pass_place(true, before + 3)::text
+                     || ' ' || public.take_wallet_pass_place(true, before + 3)::text
+                     || ' ' || public.take_wallet_pass_place(true, before + 3)::text;
+  perform pg_temp.expect('SHARE: unattested gets its one place, then no; attested fills the rest; full is full',
+                        'true false true true false', answers);
+  perform pg_temp.expect('SHARE: a refusal takes no place', (before + 3)::text, pg_temp.signings()::text);
+end $$;
+
+-- ── 7. 0073: an attested key's passes for the day, its counter, and days only ───────────────
+do $$
+declare
+  k text := 'QbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE=';
+  p text := 'B' || repeat('c', 86) || '=';
+  row_seen record;
+begin
+  delete from public.wallet_pass_attest_keys where key_id = k;
+  perform public.register_wallet_pass_attest_key(k, p, 'production');
+  perform pg_temp.expect('KEY: two passes a day, then the limit; a replay and an unknown key say so',
+                        'ok ok limit replay unknown',
+                        public.use_wallet_pass_attest_key(k, 1, 2) || ' ' ||
+                        public.use_wallet_pass_attest_key(k, 2, 2) || ' ' ||
+                        public.use_wallet_pass_attest_key(k, 3, 2) || ' ' ||
+                        public.use_wallet_pass_attest_key(k, 2, 5) || ' ' ||
+                        public.use_wallet_pass_attest_key('ZZZZEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE=', 9, 5));
+  perform pg_temp.expect('KEY: a pass refused for the limit leaves the counter where it was', '2',
+                        (select sign_count::text from public.wallet_pass_attest_keys where key_id = k));
+  update public.wallet_pass_attest_keys set uses_day = current_date - 1 where key_id = k;
+  -- Two statements: one statement's own snapshot wouldn't see the function's update.
+  perform pg_temp.expect('KEY: a new day starts a new count', 'ok', public.use_wallet_pass_attest_key(k, 3, 2));
+  perform pg_temp.expect('KEY: the new day''s count is one', '1',
+                        (select uses_on_day::text from public.wallet_pass_attest_keys where key_id = k));
+  select created_at, last_used_at into row_seen from public.wallet_pass_attest_keys where key_id = k;
+  perform pg_temp.expect('KEY: made and last used are days, never times of day', 'true true',
+                        (row_seen.created_at = date_trunc('day', row_seen.created_at))::text || ' ' ||
+                        (row_seen.last_used_at = date_trunc('day', row_seen.last_used_at))::text);
+  perform public.advance_wallet_pass_attest_counter(k, 10);
+  perform pg_temp.expect('KEY: 0072''s counter call (a function deployed before 0073) writes days only too', 'true',
+                        (select (last_used_at = date_trunc('day', last_used_at))::text
+                           from public.wallet_pass_attest_keys where key_id = k));
+end $$;
+
+-- ── 8. Out of reach of anything but the service role ─────────────────────────────────────────
 insert into results(name, expected, actual, pass)
 select 'GRANTS: ' || f || ' runs for the service role only', 'service yes · anon no · authenticated no',
        'service ' || case when has_function_privilege('service_role', f, 'execute') then 'yes' else 'no' end ||
@@ -136,7 +190,8 @@ select 'GRANTS: ' || f || ' runs for the service role only', 'service yes · ano
        and not has_function_privilege('authenticated', f, 'execute')
 from unnest(array['public.note_wallet_pass_attempt(text, int)', 'public.take_wallet_pass_signing(int)',
                   'public.take_wallet_pass_quota(text, int, int)', 'public.register_wallet_pass_attest_key(text, text, text)',
-                  'public.wallet_pass_attest_key(text)', 'public.advance_wallet_pass_attest_counter(text, bigint)']) as f;
+                  'public.wallet_pass_attest_key(text)', 'public.advance_wallet_pass_attest_counter(text, bigint)',
+                  'public.take_wallet_pass_place(boolean, int, int)', 'public.use_wallet_pass_attest_key(text, bigint, int)']) as f;
 
 insert into results(name, expected, actual, pass)
 select 'TABLES: ' || t || ' has RLS on and nothing for anon or authenticated', 'rls on · no grants',

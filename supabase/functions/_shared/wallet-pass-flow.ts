@@ -7,10 +7,13 @@
  *   POST …/wallet-pass            the card (JSON); the signed .pkpass back
  *
  * Accounting, in this order, so one client cannot use up everyone's passes:
- *   1. every well-formed attempt counts against its caller's hourly limit (IP, or IPv6 /64);
- *   2. App Attest, when WALLET_REQUIRE_ATTEST is on, refuses what no genuine app sent;
+ *   1. every well-formed attempt counts against its caller's hourly limits (the IP, or the IPv6
+ *      /64, and also its /56 and /48: a routed block is one caller, `quotaKeys`);
+ *   2. App Attest checks the proof; a key counts its passes per day (0073), and when
+ *      WALLET_REQUIRE_ATTEST is on, what no genuine app sent is refused;
  *   3. only then does the request take a place under the global hourly ceiling, which therefore
- *      counts signed passes, never refusals (0071).
+ *      counts signed passes, never refusals (0071). A request without valid proof can take only
+ *      a share of it (0073), so unattested traffic never starves the app, switch on or off.
  * App Attest refuses nothing while the switch is off: the outcome is logged (never with a key id
  * or anything from the card), so the owner can see real devices pass before switching it on.
  */
@@ -19,7 +22,7 @@ import { parseCardRequest, type CardRequest } from './wallet-pass.ts';
 import { assertionClientDataHash, attestationClientDataHash, base64ToBytes, verifyAssertion,
          verifyAttestation } from './app-attest.ts';
 import { checkChallenge, issueChallenge } from './app-attest-challenge.ts';
-import { clientIp, quotaKey } from './wallet-pass-quota.ts';
+import { clientIp, quotaKeys } from './wallet-pass-quota.ts';
 import type { Rpc } from './wallet-pass-db.ts';
 
 export interface FlowConfig {
@@ -79,11 +82,16 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/* Counts this attempt for its caller (only the salted hash is stored); false once the caller is
-   over its hourly limit. Refused attempts count too, so hammering cannot reset its own window. */
+/* Counts this attempt for its caller at every level (only salted hashes are stored); false once
+   any level is over its hourly limit. Refused attempts count too, at every level, so hammering
+   cannot reset its own window. */
 async function noteAttempt(req: Request, deps: FlowDeps): Promise<boolean> {
-  const ipHash = await sha256Hex(quotaKey(clientIp(req.headers)) + '|' + deps.config.salt);
-  return (await deps.rpc('note_wallet_pass_attempt', { p_ip_hash: ipHash })) === true;
+  let allowed = true;
+  for (const { key, limit } of quotaKeys(clientIp(req.headers))) {
+    const ipHash = await sha256Hex(key + '|' + deps.config.salt);
+    if ((await deps.rpc('note_wallet_pass_attempt', { p_ip_hash: ipHash, p_max_ip: limit })) !== true) allowed = false;
+  }
+  return allowed;
 }
 
 interface StoredKey {
@@ -93,7 +101,8 @@ interface StoredKey {
 }
 
 /* What the request's App Attest headers prove: 'ok', 'absent', 'unknown-key' (the app should
-   attest again), 'error' (the database failed) or 'invalid:<the check that failed>'. */
+   attest again), 'limited' (a genuine key past its passes for the day), 'error' (the database
+   failed) or 'invalid:<the check that failed>'. */
 async function proofOutcome(headers: Headers, body: Uint8Array, deps: FlowDeps): Promise<string> {
   const keyId = headers.get('x-attest-key-id');
   const challenge = headers.get('x-attest-challenge');
@@ -121,9 +130,12 @@ async function proofOutcome(headers: Headers, body: Uint8Array, deps: FlowDeps):
                                        { appId: config.appId });
   if (!result.ok) return 'invalid:' + result.reason;
   try {
-    /* Compare-and-set in the database: of two requests with the same count, only one wins. */
-    const advanced = await deps.rpc('advance_wallet_pass_attest_counter', { p_key_id: keyId, p_counter: result.counter });
-    return advanced === true ? 'ok' : 'invalid:counter';
+    /* Compare-and-set in the database: of two requests with the same count, only one wins; a key
+       past its passes for the day is turned away without using up its assertion (0073). */
+    const used = await deps.rpc('use_wallet_pass_attest_key', { p_key_id: keyId, p_counter: result.counter });
+    if (used === 'ok') return 'ok';
+    if (used === 'limit') return 'limited';
+    return used === 'unknown' ? 'unknown-key' : 'invalid:counter';
   } catch {
     return 'error';
   }
@@ -142,11 +154,13 @@ async function sign(req: Request, deps: FlowDeps): Promise<Response> {
   if (deps.config.requireAttest && outcome !== 'ok') {
     deps.log('warn', 'wallet-pass: refused, attestation ' + outcome);
     if (outcome === 'error') return json({ ok: false, error: 'server' }, 500);
+    if (outcome === 'limited') return rateLimited();
     return json({ ok: false, error: REFUSAL[outcome] ?? 'attest-invalid' }, 403);
   }
   deps.log('info', 'wallet-pass: attestation ' + outcome);
 
-  if ((await deps.rpc('take_wallet_pass_signing', {})) !== true) return rateLimited();
+  /* Only a proven request may use the whole ceiling; the rest share a part of it (0073). */
+  if ((await deps.rpc('take_wallet_pass_place', { p_attested: outcome === 'ok' })) !== true) return rateLimited();
   let pkpass: Uint8Array;
   try {
     pkpass = await deps.signPass(parsed.value);

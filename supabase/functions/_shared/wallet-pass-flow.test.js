@@ -28,20 +28,24 @@ test.before(async () => {
     loadTs('_shared/wallet-pass-db.ts'), loadTs('_shared/app-attest.ts')]);
 });
 
-/* A database that behaves like 0071/0072, in memory. */
-function fakeDb({ ipLimit = 20, globalLimit = 2000 } = {}) {
-  const db = { calls: [], attempts: new Map(), signings: 0, keys: new Map(), fail: null };
+/* A database that behaves like 0071-0073, in memory. Each caller level's limit is the one the
+   function passes (p_max_ip), as in SQL. */
+function fakeDb({ globalLimit = 2000, unattestedLimit = 500, keyDailyLimit = 30 } = {}) {
+  const db = { calls: [], attempts: new Map(), signings: 0, unattested: 0, places: [], keys: new Map(), fail: null };
   db.rpc = async (fn, args) => {
     db.calls.push(fn);
     if (db.fail === fn) throw new Error('rpc ' + fn + ' failed: 503');
     if (fn === 'note_wallet_pass_attempt') {
       const n = db.attempts.get(args.p_ip_hash) || 0;
       db.attempts.set(args.p_ip_hash, n + 1);
-      return n < ipLimit;
+      return n < args.p_max_ip;
     }
-    if (fn === 'take_wallet_pass_signing') {
+    if (fn === 'take_wallet_pass_place') {
+      db.places.push(args.p_attested);
       if (db.signings >= globalLimit) return false;
+      if (!args.p_attested && db.unattested >= unattestedLimit) return false;
       db.signings += 1;
+      if (!args.p_attested) db.unattested += 1;
       return true;
     }
     if (fn === 'register_wallet_pass_attest_key') {
@@ -54,11 +58,14 @@ function fakeDb({ ipLimit = 20, globalLimit = 2000 } = {}) {
       const k = db.keys.get(args.p_key_id);
       return k ? [Object.assign({}, k)] : [];
     }
-    if (fn === 'advance_wallet_pass_attest_counter') {
+    if (fn === 'use_wallet_pass_attest_key') {
       const k = db.keys.get(args.p_key_id);
-      if (!k || k.sign_count >= args.p_counter) return false;
+      if (!k) return 'unknown';
+      if (k.sign_count >= args.p_counter) return 'replay';
+      if ((k.uses || 0) >= keyDailyLimit) return 'limit';
       k.sign_count = args.p_counter;
-      return true;
+      k.uses = (k.uses || 0) + 1;
+      return 'ok';
     }
     throw new Error('unknown rpc ' + fn);
   };
@@ -134,7 +141,8 @@ test('a card is signed: the attempt counts for the IP, then the signing for the 
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'application/vnd.apple.pkpass');
   assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(h.db.calls, ['note_wallet_pass_attempt', 'take_wallet_pass_signing']);
+  assert.deepEqual(h.db.calls, ['note_wallet_pass_attempt', 'take_wallet_pass_place']);
+  assert.deepEqual(h.db.places, [false], 'no App Attest proof: an unattested place');
   assert.equal(h.signed[0].name, 'Eleanor Hughes');
   assert.ok(h.logs.includes('info wallet-pass: attestation absent'));
 });
@@ -142,7 +150,7 @@ test('a card is signed: the attempt counts for the IP, then the signing for the 
 /* ---- Item 1: refused attempts never use up the global ceiling ----------------------------------- */
 
 test('one client hammering: refused for its IP, and never counted toward everyone else', async () => {
-  const db = fakeDb({ ipLimit: 20, globalLimit: 30 });
+  const db = fakeDb({ globalLimit: 30 });
   const h = harness({ db });
   for (let i = 0; i < 20; i++) assert.equal((await h.send(card())).status, 200);
   for (let i = 0; i < 500; i++) assert.equal((await h.send(card())).status, 429);
@@ -174,11 +182,65 @@ test('IPv6: a whole /64 is one caller, so rotating addresses inside it does not 
   for (const odd of ['unknown', '', '2001:db8::1::2', '1:2:3:4:5:6:7:8:9', 'g::1', '999.1.1.1']) {
     assert.equal(Q.quotaKey(odd), 'unknown', odd);
   }
-  const db = fakeDb({ ipLimit: 3 });
+  const db = fakeDb();
   const h = harness({ db });
-  for (let i = 1; i <= 3; i++) assert.equal((await h.send(post('', CARD, { 'cf-connecting-ip': '2001:db8:5:6::' + i }))).status, 200);
+  for (let i = 1; i <= 20; i++) assert.equal((await h.send(post('', CARD, { 'cf-connecting-ip': '2001:db8:5:6::' + i }))).status, 200);
   assert.equal((await h.send(post('', CARD, { 'cf-connecting-ip': '2001:db8:5:6::99' }))).status, 429);
   assert.equal((await h.send(post('', CARD, { 'cf-connecting-ip': '2001:db8:5:7::1' }))).status, 200);
+});
+
+test('IPv6: a routed /56 or /48 is one caller too, so a block of /64s cannot fill the ceiling', async () => {
+  assert.deepEqual(Q.quotaKeys('2001:db8:1:2a3:aaaa::1'), [
+    { key: '2001:db8:1:2a3::/64', limit: 20 },
+    { key: '2001:db8:1:200::/56', limit: 40 },
+    { key: '2001:db8:1::/48', limit: 80 },
+  ]);
+  assert.deepEqual(Q.quotaKeys('203.0.113.7'), [{ key: '203.0.113.7', limit: 20 }]);
+  assert.deepEqual(Q.quotaKeys('::ffff:203.0.113.7'), [{ key: '203.0.113.7', limit: 20 }]);
+  assert.deepEqual(Q.quotaKeys('nonsense'), [{ key: 'unknown', limit: 20 }]);
+  const db = fakeDb();
+  const h = harness({ db });
+  const from = (block, n) => post('', CARD, { 'cf-connecting-ip': '2001:db8:9:' + block + '::' + n });
+  /* Two /64s of one /56 get their 20 each; a third /64 of that /56 gets nothing. */
+  for (let i = 1; i <= 20; i++) assert.equal((await h.send(from('100', i))).status, 200);
+  for (let i = 1; i <= 20; i++) assert.equal((await h.send(from('101', i))).status, 200);
+  assert.equal((await h.send(from('102', 1))).status, 429, 'the /56 has had its 40');
+  /* Another /56 of the same /48 carries on until the /48 has had its 80. */
+  for (let i = 1; i <= 20; i++) assert.equal((await h.send(from('200', i))).status, 200);
+  for (let i = 1; i <= 19; i++) assert.equal((await h.send(from('201', i))).status, 200);
+  assert.equal((await h.send(from('300', 1))).status, 429, 'the /48 has had its 80 (one refusal counted too)');
+  assert.equal(db.signings, 79, 'one routed /48 makes at most 80 passes an hour, far below the ceiling');
+});
+
+test('unattested requests can take only their share of the ceiling, so attested ones always find room', async () => {
+  const db = fakeDb({ globalLimit: 8, unattestedLimit: 2 });
+  const h = harness({ db, requireAttest: false });
+  const ip = (n) => ({ 'cf-connecting-ip': '192.0.2.' + n });
+  assert.equal((await h.send(post('', CARD, ip(1)))).status, 200);
+  assert.equal((await h.send(post('', CARD, ip(2)))).status, 200);
+  const third = await h.send(post('', CARD, ip(3)));
+  assert.equal(third.status, 429, 'the unattested share is full');
+  const device = await attestedDevice(h);
+  const attested = await h.send(post('', CARD, Object.assign(ip(4), await proofHeaders(h, device, CARD))));
+  assert.equal(attested.status, 200, 'a genuine app still gets its pass while the switch is off');
+  assert.deepEqual(db.places, [false, false, false, true]);
+});
+
+test('one attested key makes at most its daily share of passes', async () => {
+  const on = harness({ requireAttest: true, db: fakeDb({ keyDailyLimit: 2 }) });
+  const device = await attestedDevice(on);
+  for (let i = 0; i < 2; i++) assert.equal((await on.send(post('', CARD, await proofHeaders(on, device, CARD)))).status, 200);
+  const third = await on.send(post('', CARD, await proofHeaders(on, device, CARD)));
+  assert.equal(third.status, 429);
+  assert.equal((await json(third)).error, 'rate-limited');
+  assert.ok(on.logs.includes('warn wallet-pass: refused, attestation limited'));
+  /* Switched off, a key over its share counts as unattested, under that share of the ceiling. */
+  const off = harness({ requireAttest: false, db: fakeDb({ keyDailyLimit: 1 }) });
+  const other = await attestedDevice(off);
+  assert.equal((await off.send(post('', CARD, await proofHeaders(off, other, CARD)))).status, 200);
+  assert.equal((await off.send(post('', CARD, await proofHeaders(off, other, CARD)))).status, 200);
+  assert.deepEqual(off.db.places, [true, false]);
+  assert.ok(off.logs.includes('info wallet-pass: attestation limited'));
 });
 
 test('the client IP comes from the edge headers only: cf-connecting-ip, else the last x-forwarded-for hop', () => {
@@ -276,7 +338,7 @@ test('the attest route: refuses a bad challenge or attestation, counts for the I
   assert.equal((await h.send(post('/attest', body()))).status, 200);
   assert.deepEqual([...h.db.keys.values()][0], { public_key: made.publicKey, environment: 'production', sign_count: 0 });
   assert.equal((await h.send(post('/attest', body()))).status, 200, 'the same attestation again is fine (a retry)');
-  assert.ok(h.db.calls.every((c) => c !== 'take_wallet_pass_signing'), 'attesting never uses the global ceiling');
+  assert.ok(h.db.calls.every((c) => c !== 'take_wallet_pass_place'), 'attesting never uses the global ceiling');
   assert.equal(h.db.calls.filter((c) => c === 'note_wallet_pass_attempt').length, 4, 'the 400 touched nothing');
 });
 
