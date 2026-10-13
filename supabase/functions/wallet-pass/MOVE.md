@@ -21,8 +21,14 @@ A project of its own holds only the Wallet secrets and the three Wallet tables. 
 - Steps 2 and 4 are done: migrations 0070 to 0073 ran (tests/33-wallet-pass.sql: 36/36 PASS; RLS on with
   no policies, nothing executable by `anon`) and the function is deployed with `--no-verify-jwt`.
 - Step 6 is done in the app (`WalletPassEndpoint.production`).
-- Left: step 3 (the owner sets the secrets; until then every request gets `{"ok":false,"error":"server"}`),
-  step 5 (checks), and step 7 after 1.2 ships.
+- Step 3 is done with a NEW Pass Type ID certificate (serial 1566BAAB…43B2): the project holds the six Wallet
+  secrets and Supabase's own, nothing else.
+- Step 5 passed: `/challenge` answers, a bad request is refused with its field, a browser Origin gets 403, and the
+  fixture's sample person signs (200, `application/vnd.apple.pkpass`; the CMS signature verifies to Apple Root CA
+  through WWDR G4 with the new certificate) and iOS's Add-pass sheet shows it.
+- Left: step 7 after 1.2 ships (the workspace copy still signs with the OLD certificate for builds that call it;
+  revoke that certificate only after it is deleted, and after checking what Apple says revocation does to passes
+  already in Wallet).
 
 ## What the owner does
 
