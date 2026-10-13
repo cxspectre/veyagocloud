@@ -14,6 +14,16 @@ Supabase Edge Function secrets belong to the whole project, not to one function.
 
 A project of its own holds only the Wallet secrets and the three Wallet tables. Nothing else moves.
 
+## Status (13 Oct 2026)
+
+- Project `dtbmnrtuhappvxuldxsf` ("Wallet Signing Service"), database in **Ireland (eu-west-1)**, not
+  Frankfurt: still in the EU; the app's privacy drafts name Ireland.
+- Steps 2 and 4 are done: migrations 0070 to 0073 ran (tests/33-wallet-pass.sql: 36/36 PASS; RLS on with
+  no policies, nothing executable by `anon`) and the function is deployed with `--no-verify-jwt`.
+- Step 6 is done in the app (`WalletPassEndpoint.production`).
+- Left: step 3 (the owner sets the secrets; until then every request gets `{"ok":false,"error":"server"}`),
+  step 5 (checks), and step 7 after 1.2 ships.
+
 ## What the owner does
 
 Run everything from the website repo root, on a branch that has migrations 0070 to 0073. Never
