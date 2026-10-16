@@ -75,6 +75,6 @@ another, not separate offers.
 
 - [Wallpapers](https://www.veyago.cloud/wallpapers/): Free downloads made for the brand. Nothing tracked, nothing sold.
 - [Privacy Policy](https://www.veyago.cloud/privacy/): For this website and Veyago travel.
-- [Provisum Privacy Policy](https://www.veyago.cloud/provisum-privacy/): Provisum holds no data off your device; this says so precisely.
-- [Terms of Use](https://www.veyago.cloud/terms/): Including the general terms for client website work.
+- [Provisum Privacy Policy](https://www.veyago.cloud/provisum-privacy/): What Provisum stores and where: your device and your own iCloud, never a Veyago server, apart from one Apple Wallet pass request; this says so precisely.
+- [Terms of Use](https://www.veyago.cloud/terms/): Including the terms for the Provisum app and the general terms for client website work.
 - [Legal / Imprint](https://www.veyago.cloud/legal/): Company details, registered address, and the imprint required in the EU.
