@@ -777,7 +777,6 @@ html[data-side="business"] .side-opt[data-side="business"] { background: var(--b
   width: 52%;
   z-index: 1;
   transform: rotate(-5deg);
-  filter: drop-shadow(0 18px 16px rgba(27,46,80,.17));
 }
 .studio-travel {
   position: absolute;
@@ -1480,18 +1479,18 @@ body.pv-page {
 /* ---------- The device frames -----------------------------------------
    The bezel is no longer drawn in CSS. Each image is the screenshot already
    composited into Apple's own Design Resources frame (iPhone 18 Pro Max,
-   Silver for light, Black for dark), 1470x3000 with everything outside the
-   device transparent - so the page's background shows through the corners and
-   the Dynamic Island is Apple's artwork rather than a pseudo-element. The
-   frame is used exactly as supplied: no crop, no recolour, no filter, and no
-   CSS shadow that would imply an edge the artwork does not have. */
+   Silver for light, Black for dark). Keep the original frame and side buttons
+   visible without adding a filter or shadow. */
 .pv-shot { display: flex; justify-content: center; align-items: center; gap: clamp(8px, 1.6vw, 20px); }
 /* A width about 11% larger than the old drawn frame, because the bezel now
    lives inside the image: the screen itself ends up the same size on the page. */
 .pv-device { width: min(298px, 74vw); flex: 0 0 auto; }
-.pv-device img { width: 100%; height: auto; }
+/* The screen extends past the curved bezel at all four corners of both WebP
+   sizes. Match the outer edge between (55, 30) and (34, 52) on the 660px art. */
+.pv-device img { width: 100%; height: auto; border-radius: 21% / 11.4%; }
 /* The packet section stands the packet next to the screen it came from, so the
    pair reads as one picture rather than two unrelated phones. */
+.pv-pair .pv-device { min-width: 0; flex-shrink: 1; }
 .pv-pair .pv-device:last-child { width: min(240px, 58vw); align-self: flex-end; margin-bottom: clamp(10px, 2vw, 26px); }
 /* Where a frame stands where the rest of the site already sizes a screenshot -
    the home hero, the home tiles, the /apps/ cards - it matches .device, plus
