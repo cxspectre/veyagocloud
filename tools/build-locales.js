@@ -31,6 +31,7 @@ var PAGES = [
   { src: 'websites/index.html', path: '/websites/', locales: ['nl', 'de'] },
   { src: 'services/index.html', path: '/services/', locales: ['nl', 'de'] },
   { src: 'index.html', path: '/', locales: ['nl', 'de'] },
+  { src: 'provisum/index.html', path: '/provisum/', locales: ['nl', 'de'] },
   { src: 'company/index.html', path: '/company/', locales: ['nl', 'de'] },
   { src: 'team/index.html', path: '/team/', locales: ['nl', 'de'] },
   { src: 'approach/index.html', path: '/approach/', locales: ['nl', 'de'] },

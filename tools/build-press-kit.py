@@ -28,7 +28,7 @@ def main():
     target = ROOT / 'assets/veyago-press-kit.zip'
     with ZipFile(target, 'w', compression=ZIP_DEFLATED) as archive:
         for name, content in entries:
-            info = ZipInfo(name, date_time=(2026, 9, 22, 0, 0, 0))
+            info = ZipInfo(name, date_time=(2026, 12, 25, 0, 0, 0))
             info.compress_type = ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             archive.writestr(info, content)

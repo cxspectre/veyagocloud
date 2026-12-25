@@ -48,6 +48,24 @@ test('a first-time visitor is never redirected', () => {
   assert.equal(window.document.documentElement.lang, 'en');
 });
 
+test('a direct visit to a localised page uses its language for the picker and drawer controls', () => {
+  for (const [code, change, label, open, close] of [
+    ['nl', 'Taal wijzigen: Nederlands', 'Taal', 'Menu openen', 'Menu sluiten'],
+    ['de', 'Sprache ändern: Deutsch', 'Sprache', 'Menü öffnen', 'Menü schließen']
+  ]) {
+    const { window } = boot({ path: '/' + code + '/websites/', staticLang: code });
+    const doc = window.document;
+    assert.equal(doc.querySelector('.lang-btn').getAttribute('aria-label'), change);
+    assert.equal(doc.querySelector('.nav-drawer-links .nm-label').textContent, label);
+    const toggle = doc.getElementById('nav-toggle');
+    toggle.click();
+    assert.equal(toggle.getAttribute('aria-label'), close);
+    doc.querySelector('.nav-drawer-links .lang-opt.active').click();
+    assert.equal(toggle.getAttribute('aria-label'), open);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  }
+});
+
 test('on the Dutch twin with a stored Dutch preference: no redirect, no dictionary load, lang nl', () => {
   const { window, nav } = boot({ path: '/nl/websites/', alternates: true, staticLang: 'nl', stored: 'nl' });
   assert.deepEqual(nav, []);
@@ -79,5 +97,6 @@ test('a page with no twins keeps the runtime path: no redirect, dictionary reque
   const { window, nav } = boot({ path: '/services/', stored: 'nl' });
   assert.deepEqual(nav, []);
   const s = window.document.querySelector('script[src^="/i18n/"]');
-  assert.ok(s && s.getAttribute('src') === '/i18n/nl.js');
+  assert.equal(new URL(s.src).pathname, '/i18n/nl.js');
+  assert.ok(new URL(s.src).searchParams.has('v'));
 });

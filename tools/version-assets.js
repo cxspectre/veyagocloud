@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-/* version-assets.js — stamp styles.css and app.js with a content hash.
+/* version-assets.js — stamp shared styles and scripts with a content hash.
  *
  *   node tools/version-assets.js            # rewrite every page's links
  *   node tools/version-assets.js --check    # report drift, exit 1 (the gate)
  *
- * WHY THIS EXISTS. vercel.json caches these two files for a day and serves
+ * WHY THIS EXISTS. vercel.json caches these files for a day and serves
  * them stale for a week:
  *
  *     Cache-Control: public, max-age=86400, stale-while-revalidate=604800
@@ -31,12 +31,12 @@ var path = require('path');
 var assets = require('./lib/asset-version');
 
 var ROOT = path.resolve(__dirname, '..');
-var ASSETS = ['styles.css', 'app.js'];
-/* Generated trees are rewritten by their own builders; stamping them here
-   would be undone on the next build and show up as drift in `npm run check`. */
+var ASSETS = ['styles.css', 'app.js', 'assets/css/websites.css'];
+/* The journal, wallpapers and papers use the same hashes via lib/chrome.
+   Refresh their references without republishing content from the database.
+   Locale twins are rebuilt from their English sources after stamping. */
 var SKIP_DIRS = ['admin', 'node_modules', 'supabase', 'tools', 'data', 'i18n', 'docs', '.git',
-                 /* Written by their own builders, which use the same helper. */
-                 'nl', 'de', 'projects', 'journal', 'wallpapers'];
+                 'nl', 'de'];
 
 function htmlFiles(dir, found) {
   found = found || [];

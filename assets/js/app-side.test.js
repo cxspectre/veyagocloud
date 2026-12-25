@@ -69,6 +69,9 @@ test('a shared page shows the side the visitor was last on, logo included', () =
   assert.equal(shown(doc), 'business');
   assert.deepEqual(current(doc), ['business'], 'the mark moves off Private, where the HTML put it');
   assert.equal(doc.querySelector('#site-nav .brand').getAttribute('href'), '/business/');
+  const picker = doc.querySelector('#nav-drawer .lang-opt.active');
+  assert.equal(picker.getAttribute('lang'), 'en');
+  assert.equal(picker.closest('[data-for="private"]'), null);
 });
 
 test('a first visit to a shared page opens on Private', () => {

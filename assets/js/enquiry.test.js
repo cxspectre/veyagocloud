@@ -15,6 +15,7 @@ const vm = require('node:vm');
 const { JSDOM, VirtualConsole } = require('jsdom');
 
 const SRC = fs.readFileSync(path.join(__dirname, 'enquiry.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(__dirname, '..', 'css', 'websites.css'), 'utf8');
 
 const FORM = `
 <form class="enq" data-enquiry="website" action="mailto:hello@veyago.cloud" method="post">
@@ -36,7 +37,7 @@ const FORM = `
 </form>`;
 
 function mount(fetchImpl) {
-  const dom = new JSDOM('<!doctype html><html lang="en"><body>' + FORM + '</body></html>', {
+  const dom = new JSDOM('<!doctype html><html lang="en"><head><style>' + CSS + '</style></head><body>' + FORM + '</body></html>', {
     url: 'https://veyago.cloud/websites/',
     runScripts: 'outside-only',
     virtualConsole: new VirtualConsole(),
@@ -76,6 +77,8 @@ test('a valid submission posts JSON to the endpoint and shows the thank-you', as
   assert.ok(body.t > 0, 'render timestamp travels with it');
   assert.equal(form.querySelector('.enq-done').hidden, false);
   assert.equal(form.querySelector('.enq-fields').hidden, true);
+  assert.equal(window.getComputedStyle(form.querySelector('.enq-fields')).display, 'none');
+  assert.equal(window.document.activeElement, form.querySelector('.enq-done'));
 });
 
 test('client-side validation blocks the post and names the field', async () => {

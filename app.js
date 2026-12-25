@@ -120,13 +120,13 @@
        their locale (see the toast at the end), never force it. */
     var lang = stored() || 'en';
     if (!SUP[lang]) lang = 'en';
-    var T = UI[lang] || UI.en;
 
     /* A page built by tools/build-locales.js is already in one language
        (data-i18n-static="nl" on <html>). It is never re-translated here; it IS
        that language, whatever the stored preference says. */
     var staticLang = document.documentElement.getAttribute('data-i18n-static');
     if (staticLang && SUP[staticLang]) lang = staticLang;
+    var T = UI[lang] || UI.en;
     document.documentElement.lang = lang;
 
     /* Where the same page exists in another language, the head lists it as an
@@ -183,27 +183,17 @@
       var wrap = document.createElement('div');
       wrap.className = 'lang'; wrap.id = 'lang-switch';
       var menu = LANGS.map(function (l) {
-        return '<button role="menuitem" type="button" class="lang-opt' + (l.code === lang ? ' active' : '') +
-          '" data-setlang="' + l.code + '" lang="' + l.code + '">' + l.name + '</button>';
+        return '<button type="button" class="lang-opt' + (l.code === lang ? ' active' : '') +
+          '" aria-current="' + (l.code === lang) + '" data-setlang="' + l.code + '" lang="' + l.code + '">' + l.name + '</button>';
       }).join('');
       wrap.innerHTML =
-        '<button class="lang-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="lang-menu" aria-label="' + T.change + ': ' + SUP[lang] + '">' +
+        '<button class="lang-btn" type="button" aria-expanded="false" aria-controls="lang-menu" aria-label="' + T.change + ': ' + SUP[lang] + '">' +
           GLOBE + '<span class="lang-cur">' + lang.toUpperCase() + '</span>' +
         '</button>' +
-        '<div class="lang-menu" id="lang-menu" role="menu">' + menu + '</div>';
+        '<div class="lang-menu" id="lang-menu">' + menu + '</div>';
       navRight.insertBefore(wrap, toggle);
 
-      var btn = wrap.querySelector('.lang-btn');
-      var pop = wrap.querySelector('.lang-menu');
-      function close() { wrap.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); }
-      btn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        var open = wrap.classList.toggle('open');
-        btn.setAttribute('aria-expanded', String(open));
-      });
-      document.addEventListener('click', function (e) { if (!wrap.contains(e.target)) close(); });
-      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
-      pop.addEventListener('click', function (e) {
+      wrap.querySelector('.lang-menu').addEventListener('click', function (e) {
         var b = e.target.closest('[data-setlang]'); if (b) setLang(b.getAttribute('data-setlang'));
       });
     }
@@ -219,6 +209,7 @@
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'nm-sub lang-opt' + (l.code === lang ? ' active' : '');
+        b.setAttribute('aria-current', String(l.code === lang));
         b.setAttribute('data-setlang', l.code);
         b.setAttribute('lang', l.code);
         b.setAttribute('data-i18n-skip', '');
@@ -314,7 +305,7 @@
     };
     if (lang !== 'en' && !staticLang) {
       var s = document.createElement('script');
-      s.src = '/i18n/' + lang + '.js';
+      s.src = '/i18n/' + lang + '.js?v=20261225';
       s.onerror = function () { document.documentElement.lang = 'en'; };
       document.head.appendChild(s);
     }
@@ -464,32 +455,53 @@
     }
   })();
 
-  /* Header dropdowns - Company, and any other (click / keyboard - hover handled
-     by CSS). Opening one closes the other, so two menus never overlap. */
-  var navItems = Array.prototype.slice.call(document.querySelectorAll('.nav-links .nav-item'));
-  function closeDropdown(item) {
-    item.classList.remove('open');
-    var btn = item.querySelector('.nav-drop-btn');
-    if (btn) btn.setAttribute('aria-expanded', 'false');
-  }
-  navItems.forEach(function (item) {
-    var dropBtn = item.querySelector('.nav-drop-btn');
-    if (!dropBtn) return;
-    dropBtn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      navItems.filter(function (other) { return other !== item; }).forEach(closeDropdown);
-      var open = item.classList.toggle('open');
-      dropBtn.setAttribute('aria-expanded', String(open));
+  /* Company and Language are disclosures. Their links and buttons stay in
+     normal Tab order when open. A mouse preview can be pinned with a click. */
+  var activeDropdown = null;
+  document.querySelectorAll('.nav-links .nav-item, #lang-switch').forEach(function (item) {
+    var btn = item.querySelector('.nav-drop-btn, .lang-btn');
+    var panel = item.querySelector('.nav-dropdown, .lang-menu');
+    if (!btn || !panel) return;
+    if (!panel.id && item.id) panel.id = item.id + '-panel';
+    if (panel.id) btn.setAttribute('aria-controls', panel.id);
+    btn.removeAttribute('aria-haspopup');
+    item.classList.add('nav-ready');
+    panel.setAttribute('inert', '');
+
+    var preview = false;
+    function show(open, hover) {
+      if (open && activeDropdown && activeDropdown.item !== item) activeDropdown.close();
+      activeDropdown = open ? { item: item, close: close } : null;
+      preview = !!hover;
+      item.classList.toggle('open', open);
+      btn.setAttribute('aria-expanded', String(open));
+      panel.toggleAttribute('inert', !open);
+    }
+    function close(restoreFocus) {
+      if (restoreFocus) btn.focus();
+      show(false);
+    }
+    btn.addEventListener('click', function () { show(preview || !item.classList.contains('open')); });
+    if (item.classList.contains('nav-item')) {
+      item.addEventListener('mouseenter', function () {
+        if (!activeDropdown && window.matchMedia('(hover: hover)').matches) show(true, true);
+      });
+      item.addEventListener('mouseleave', function () {
+        if (preview && !panel.contains(document.activeElement)) show(false);
+      });
+    }
+    panel.addEventListener('click', function (e) {
+      if (item.classList.contains('open') && e.target.closest('a, button')) close(true);
     });
   });
-  if (navItems.length) {
-    document.addEventListener('click', function (e) {
-      navItems.filter(function (item) { return !item.contains(e.target); }).forEach(closeDropdown);
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') navItems.forEach(closeDropdown);
-    });
+  function closeOutside(e) {
+    if (activeDropdown && !activeDropdown.item.contains(e.target)) activeDropdown.close();
   }
+  document.addEventListener('click', closeOutside);
+  document.addEventListener('focusin', closeOutside);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && activeDropdown) activeDropdown.close(activeDropdown.item.contains(document.activeElement));
+  });
 
   /* Mobile drawer */
   var toggle = document.getElementById('nav-toggle');
@@ -565,8 +577,8 @@
     if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
     scrim.addEventListener('click', closeDrawer);
 
-    /* Close (then navigate) when a drawer link is tapped */
-    drawer.querySelectorAll('a').forEach(function (a) {
+    /* A current-language selection stays on this page, so close it too. */
+    drawer.querySelectorAll('a, [data-setlang]').forEach(function (a) {
       a.addEventListener('click', closeDrawer);
     });
 

@@ -101,6 +101,57 @@ test('a click elsewhere or Escape closes an open dropdown', () => {
   assert.ok(!isOpen(doc, 'company-nav'));
 });
 
+test('Company and Language share one open state and dismiss when focus leaves', () => {
+  const doc = boot('/');
+  const company = doc.querySelector('#company-nav button');
+  const language = doc.querySelector('.lang-btn');
+  company.click();
+  language.click();
+  assert.ok(!isOpen(doc, 'company-nav'));
+  assert.equal(company.getAttribute('aria-expanded'), 'false');
+  assert.ok(isOpen(doc, 'lang-switch'));
+  company.click();
+  assert.ok(!isOpen(doc, 'lang-switch'));
+  assert.equal(language.getAttribute('aria-expanded'), 'false');
+  doc.querySelector('.nav-dropdown a').focus();
+  assert.ok(isOpen(doc, 'company-nav'));
+  doc.querySelector('.nav-login').focus();
+  assert.ok(!isOpen(doc, 'company-nav'));
+});
+
+test('Escape from a dropdown returns focus to its button and takes the panel out of the tab order', () => {
+  const doc = boot('/');
+  for (const btn of doc.querySelectorAll('.nav-drop-btn, .lang-btn')) {
+    const panel = doc.getElementById(btn.getAttribute('aria-controls'));
+    assert.ok(panel.hasAttribute('inert'));
+    btn.click();
+    assert.ok(!panel.hasAttribute('inert'));
+    const option = panel.querySelector('a, button');
+    option.focus();
+    option.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(doc.activeElement, btn);
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
+    assert.ok(panel.hasAttribute('inert'));
+  }
+});
+
+test('hover previews Company, a click pins the preview, and a second click dismisses it', () => {
+  const doc = boot('/');
+  const item = doc.getElementById('company-nav');
+  const btn = item.querySelector('button');
+  doc.defaultView.matchMedia = (query) => ({ matches: query === '(hover: hover)' });
+  item.dispatchEvent(new doc.defaultView.MouseEvent('mouseenter'));
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  item.dispatchEvent(new doc.defaultView.MouseEvent('mouseleave'));
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  item.dispatchEvent(new doc.defaultView.MouseEvent('mouseenter'));
+  btn.click();
+  item.dispatchEvent(new doc.defaultView.MouseEvent('mouseleave'));
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  btn.click();
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+});
+
 test('the home page and unknown pages mark nothing', () => {
   assert.deepEqual(current(boot('/')), []);
   assert.deepEqual(current(boot('/journal/some-article/')), []);

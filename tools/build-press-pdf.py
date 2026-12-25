@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from xml.sax.saxutils import escape
 from fontTools.ttLib import TTFont as Font
 from fontTools.varLib.instancer import instantiateVariableFont
+from reportlab import rl_config
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -17,6 +18,8 @@ from reportlab.platypus import Paragraph
 from reportlab.lib.utils import ImageReader
 from reportlab.lib.units import mm
 
+# Embed compressed streams directly to keep the downloadable PDF small.
+rl_config.useA85 = 0
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / 'assets'
 W, H = 210*mm, 297*mm
@@ -38,7 +41,7 @@ with TemporaryDirectory() as tmp:
     f=Font(ASSETS/'fonts/ibm-plex-mono.woff2');f.flavor=None
     path=str(Path(tmp)/'mono.ttf');f.save(path);pdfmetrics.registerFont(TTFont('Plex',path))
     c = canvas.Canvas(str(ASSETS/'veyago-press-kit.pdf'), pagesize=(W,H))
-    c.setTitle('Veyago | Press kit | September 2026')
+    c.setTitle('Veyago | Press kit | December 2026')
     c.setAuthor('Veyago Inc.')
     def label(text,x,y,color=GREY):
         c.setFillColor(color);c.setFont('Plex',7.5);c.drawString(x,y,text.upper())
@@ -49,7 +52,7 @@ with TemporaryDirectory() as tmp:
     def header(section,page):
         label(section,LEFT,H-TOP,BLUE);label('Veyago · Press kit',RIGHT,H-TOP)
         c.setStrokeColor(RULE);c.line(LEFT,22*mm,W-18*mm,22*mm)
-        label('Veyago Inc. · September 2026',LEFT,16*mm);label(f'{page:02d}',W-24*mm,16*mm)
+        label('Veyago Inc. · December 2026',LEFT,16*mm);label(f'{page:02d}',W-24*mm,16*mm)
         return H-TOP-35
     def image_fit(file,x,y,w,h):
         im=ImageReader(str(ASSETS/file));iw,ih=im.getSize();s=min(w/iw,h/ih)
@@ -68,7 +71,7 @@ with TemporaryDirectory() as tmp:
     y=para('Independent software.\nUseful by design.',LEFT,H-90*mm,150*mm,30,32.4,'Inter-700',white)
     para('The studio behind Provisum and Veyago travel. Company facts, product descriptions, and images for your story.',LEFT,y-22,COL,11.5,16.1,color=white)
     label('Prepared for · Journalists & editors',LEFT,66*mm,white)
-    label('September 2026',LEFT,54*mm,white)
+    label('December 2026',LEFT,54*mm,white)
     label('By Veyago Inc.',LEFT,42*mm,white)
     para('hello@veyago.cloud · www.veyago.cloud',LEFT,28*mm,155*mm,9,12.6,color=white)
     c.linkURL('https://www.veyago.cloud/company/#press',(LEFT,20*mm,LEFT+150*mm,30*mm),relative=0)
@@ -78,9 +81,9 @@ with TemporaryDirectory() as tmp:
     y=title('A small studio building software for everyday life.',y)
     y=para('Privacy-first apps and fast, hand-written websites for small businesses.',LEFT,y,COL,11.5,16.1)-22
     y=para(description('COMPANY','PROVISUM'),LEFT,y)-26
-    y=para('One parent. One binder.',LEFT,y,COL,14,16.8,'Inter-600')-12
+    y=para('Provisum for iPhone and iPad',LEFT,y,COL,14,16.8,'Inter-600')-12
     y=para(description('PROVISUM','VEYAGO TRAVEL'),LEFT,y)-22
-    note('Provisum is on the App Store; these images show the released app. Veyago travel is a separate product, still in development. The parent shown, Eleanor Hughes, is invented.',y)
+    note('Veyago never stores your binders. If you create or update an Apple Wallet pass, Provisum sends the selected emergency card details once to Veyago to sign the pass. Veyago does not retain them.',y)
     label('Founded',RIGHT,H-61*mm);para('28 April 2026',RIGHT,H-66*mm,SIDE,9,12.6)
     label('Company',RIGHT,H-82*mm);para('New York C-Corporation. Founder & CEO: Cassian Drefke.',RIGHT,H-87*mm,SIDE,9,12.6)
     image_fit('provisum-binder-home.png',RIGHT,H-112*mm,SIDE,80*mm)
@@ -116,8 +119,8 @@ with TemporaryDirectory() as tmp:
         if heading == 'Press enquiries':
             c.linkURL('mailto:hello@veyago.cloud',(LEFT,y+20,LEFT+COL,body_top),relative=0)
     y=para('About this edition',LEFT,y,COL,14,16.8,'Inter-600')-10
-    y=para('Prepared by Veyago Inc. on 22 September 2026 from the existing studio and product pages. This edition introduces Provisum with its first screenshots and app icon, and carries the founder portrait forward. No new traction or funding figures have been introduced.',LEFT,y,COL,9,12.6)-14
-    y=para('Set in Inter and IBM Plex Mono, using the Veyago document system. Refresh the descriptions and asset captions when product availability changes. Veyago Inc. · New York.',LEFT,y,COL,9,12.6,color=GREY)
+    y=para('Veyago Inc. updated this kit on 25 December 2026. The Provisum screenshots show an example binder for a fictional parent, Eleanor Hughes. All documents, dates and telephone numbers shown are fictional.',LEFT,y,COL,9,12.6)-14
+    y=para('Set in Inter and IBM Plex Mono. Veyago Inc. · New York.',LEFT,y,COL,9,12.6,color=GREY)
     image_fit('cassian-drefke.png',RIGHT,H-62*mm,SIDE,56*mm)
     para('Cassian Drefke\nFounder & CEO',RIGHT,H-122*mm,SIDE,9,12.6,color=GREY)
     label('Full kit',RIGHT,H-152*mm)

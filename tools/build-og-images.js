@@ -46,14 +46,14 @@ var CARDS = [
   {
     file: 'og-provisum.png',
     eyebrow: 'Veyago · Provisum',
-    headline: 'A parent’s paperwork, in one place.',
-    subline: 'Documents, deadlines, contacts and bills. On your iPhone.',
+    headline: 'Important documents. One place.',
+    subline: 'Private binders for you, your family and your pets.',
     footer: 'www.veyago.cloud/provisum · On the App Store'
   },
   {
     file: 'og-business.png',
     eyebrow: 'Veyago · Business',
-    headline: 'Software for the business side.',
+    headline: 'Websites, apps and IT audits.',
     subline: 'Websites, audits, Veyago Cockpit and product work.',
     footer: 'www.veyago.cloud/business · priced in writing'
   },

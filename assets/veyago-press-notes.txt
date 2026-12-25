@@ -1,11 +1,11 @@
 VEYAGO · PRESS NOTES
-Updated 22 September 2026 | Based on the studio website
+Updated 25 December 2026 | Based on the studio website
 
 COMPANY
 Veyago Inc. is an independent New York software studio founded by Cassian Drefke in April 2026. The two-person studio builds privacy-first apps and fast, hand-written websites for small businesses. Provisum has been on the App Store since September 2026; Veyago travel is planned for Q4 2026.
 
 PROVISUM
-Provisum keeps the documents, deadlines, contacts and bills for an ageing parent in one place, and turns them into the packet a hospital, a doctor, an attorney or a bank asks for. It requires no account and stores everything on the device and the owner's own iCloud. One parent's binder is free; a single payment unlocks the rest. On the App Store for iPhone and iPad since September 2026.
+Provisum organizes documents, deadlines, contacts and bills in binders for yourself, friends, family and pets. It works without an account and offers optional iCloud sync and sharing. One binder with up to 15 documents and an emergency packet is free. Monthly, Yearly and Lifetime unlock the same features. Available on the App Store for iPhone and iPad since September 2026.
 
 VEYAGO TRAVEL
 Veyago travel is being built to help people decide where to go, alone or together. Its Bracket narrows up to 80 destinations to one choice through four rounds. Planned features include group sessions, AI-generated itineraries, and a wellbeing layer. The app is in development for iOS and Android, with launch planned for Q4 2026.
@@ -41,10 +41,12 @@ veyago/veyago-wellbeing.jpg · Travel photograph, aircraft wing above clouds
 EDITORIAL NOTES
 Veyago travel images show a product in development. Features and launch timing
 are plans, not a statement that the app or every feature is available today.
-Provisum and Veyago travel are separate products; Provisum's no-account and
-on-device storage descriptions should not be applied to Veyago travel.
-Provisum screenshots show the app as released. The parent in them, Eleanor Hughes, is invented, as is every document,
-date and telephone number on her card: no real person's records appear.
+Provisum and Veyago travel are separate products. The following storage
+details apply only to Provisum. Veyago never stores your binders. If you
+create or update an Apple Wallet pass, Provisum sends your selected emergency
+card details once to Veyago to sign the pass. Veyago does not retain them.
+Provisum screenshots show an example binder for a fictional parent, Eleanor
+Hughes. All documents, dates and telephone numbers shown are fictional.
 For interviews, product questions, image credits, or additional assets,
 contact hello@veyago.cloud.
 
